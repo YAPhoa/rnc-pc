@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: Copyright (C) 2024 Advanced Micro Devices, Inc.
+// SPDX-License-Identifier: MIT
+//
+// rnc: the runner's standalone sharpening (setting sharpness; rnc_sharpen.cpp), a GLSL port of AMD
+// FidelityFX RCAS (FsrRcasF in third_party/fidelityfx/sdk/include/FidelityFX/gpu/fsr1/ffx_fsr1.h,
+// with FSR_RCAS_DENOISE as FSR 3.1's RCAS pass uses it), for the paths whose upscaler has no
+// sharpening of its own (DLSS/DLAA) or no upscaler at all. Differences from AMD's code: exact
+// reciprocals, guarded where a flat or black neighbourhood would divide by zero, and an optional
+// reversible tone map around the filter for linear HDR input (RCAS assumes 0..1).
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D source; // read with texelFetch (no filtering)
+layout(binding = 1, rgba16f) uniform writeonly image2D sharpened;
+
+layout(push_constant) uniform Constants {
+    float scale; // FsrRcasCon: 2^-stops (1 = RCAS's strongest)
+    uint hdr;    // 1: linear HDR colour, tone-mapped reversibly around the filter
+} c;
+
+// This is set at the limit of providing unnatural results for sharpening.
+const float RCAS_LIMIT = 0.25 - (1.0 / 16.0);
+const float TINY = 1.0 / 65536.0;
+
+vec3 Load(ivec2 p, ivec2 last) {
+    vec3 v = texelFetch(source, clamp(p, ivec2(0), last), 0).rgb;
+    return c.hdr != 0u ? v / (1.0 + max(max(v.r, v.g), max(v.b, 0.0))) : v;
+}
+
+float Max3(float a, float b, float d) {
+    return max(a, max(b, d));
+}
+float Min3(float a, float b, float d) {
+    return min(a, min(b, d));
+}
+
+void main() {
+    const ivec2 ip = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(sharpened);
+    if (any(greaterThanEqual(ip, size))) {
+        return;
+    }
+    const ivec2 last = textureSize(source, 0) - 1;
+    // Algorithm uses minimal 3x3 pixel neighborhood.
+    //    b
+    //  d e f
+    //    h
+    const vec3 b = Load(ip + ivec2(0, -1), last);
+    const vec3 d = Load(ip + ivec2(-1, 0), last);
+    const vec3 e = Load(ip, last);
+    const vec3 f = Load(ip + ivec2(1, 0), last);
+    const vec3 h = Load(ip + ivec2(0, 1), last);
+    // Luma times 2.
+    const float bL = b.b * 0.5 + (b.r * 0.5 + b.g);
+    const float dL = d.b * 0.5 + (d.r * 0.5 + d.g);
+    const float eL = e.b * 0.5 + (e.r * 0.5 + e.g);
+    const float fL = f.b * 0.5 + (f.r * 0.5 + f.g);
+    const float hL = h.b * 0.5 + (h.r * 0.5 + h.g);
+    // Noise detection.
+    float nz = 0.25 * bL + 0.25 * dL + 0.25 * fL + 0.25 * hL - eL;
+    nz = clamp(abs(nz) / max(Max3(Max3(bL, dL, eL), fL, hL) - Min3(Min3(bL, dL, eL), fL, hL), TINY), 0.0, 1.0);
+    nz = -0.5 * nz + 1.0;
+    // Min and max of ring.
+    const vec3 mn4 = min(min(min(b, d), f), h);
+    const vec3 mx4 = max(max(max(b, d), f), h);
+    // Immediate constants for peak range.
+    const vec2 peakC = vec2(1.0, -1.0 * 4.0);
+    // Limiters, these need to be high precision RCPs.
+    const vec3 hitMin = mn4 / max(4.0 * mx4, vec3(TINY));
+    const vec3 hitMax = (peakC.x - mx4) / min(4.0 * mn4 + peakC.y, vec3(-TINY));
+    const vec3 lobeRGB = max(-hitMin, hitMax);
+    float lobe = max(-RCAS_LIMIT, min(Max3(lobeRGB.r, lobeRGB.g, lobeRGB.b), 0.0)) * c.scale;
+    // Apply noise removal.
+    lobe *= nz;
+    // Resolve.
+    const float rcpL = 1.0 / (4.0 * lobe + 1.0);
+    vec3 pix = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;
+    if (c.hdr != 0u) {
+        pix = pix / max(1.0 - max(max(pix.r, pix.g), pix.b), TINY);
+    }
+    // Alpha passes through (FSR_RCAS_PASSTHROUGH_ALPHA): the HUD may blend with it.
+    imageStore(sharpened, ip, vec4(pix, texelFetch(source, ip, 0).a));
+}

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// rnc: the upscaler's depth and motion vectors from R&C's frame (rnc_upscaler.cpp).
+// Depth: the scene's D32 depth copied to R32F. Motion: render pixels -> UV offset from the current
+// to the previous frame (FSR's convention). R&C keeps motion in an RG8 target at 2 steps per pixel
+// (camera pass PS 3effce92: unorm = d * 2/255 + 127/255, d = current - previous in pixels, at most
+// 72 px; object passes write the same encoding). Where that texel holds exactly the camera's motion,
+// the camera's motion is recomputed here at full precision from the same constants; elsewhere
+// (moving objects, particles) the RG8 value is decoded. Game 1.09 keeps motion in an RG16F target
+// in pixels already (VelocityGen PS 2a0823d9 and the object composite, current - previous): lin.w.
+
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D depth_in;    // D32 (depth aspect), reversed Z
+layout(binding = 1) uniform sampler2D velocity_in; // RG8 UNORM (1.09: RG16F pixels)
+layout(binding = 2, r32f) uniform writeonly image2D depth_out;
+layout(binding = 3, rg16f) uniform writeonly image2D motion_out;
+
+// The camera pass's constants: slot 1 floats 0-27 (reprojection rows m0-m3, view ray scale/bias,
+// projection scale/bias, size and length limit) and slot 0 floats 108-109 (linear depth).
+layout(push_constant) uniform Constants {
+    vec4 m0, m1, m2, m3;
+    vec4 ray;  // x = ray.x * u + ray.z, y = ray.y * v + ray.w (per unit of linear depth)
+    vec4 proj; // previous uv = proj.xy * p.xy / p.z + proj.zw
+    vec4 size; // xy: the pass's pixels, w: length limit
+    vec4 lin;  // linear depth = y / (x - z); z: 1 when the camera constants are known; w: 1 for 1.09
+} c;
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 dim = imageSize(depth_out);
+    if (any(greaterThanEqual(p, dim))) {
+        return;
+    }
+    const float z = texelFetch(depth_in, p, 0).r;
+    imageStore(depth_out, p, vec4(z));
+
+    if (c.lin.w != 0.0) {
+        imageStore(motion_out, p, vec4(-texelFetch(velocity_in, p, 0).rg / c.size.xy, 0.0, 0.0));
+        return;
+    }
+    const vec2 stored = texelFetch(velocity_in, p, 0).rg * 255.0;
+    vec2 motion = (stored - 127.0) * 0.5; // game pixels, current - previous
+    if (c.lin.z != 0.0) {
+        const vec2 uv = (vec2(p) + 0.5) / vec2(dim);
+        const float depth = c.lin.y / (c.lin.x - z);
+        const vec3 view = vec3(depth * (c.ray.xy * uv + c.ray.zw), depth);
+        const vec3 prev = c.m0.xyz * view.x + c.m1.xyz * view.y + c.m2.xyz * view.z + c.m3.xyz;
+        const vec2 prev_uv = c.proj.xy * prev.xy / max(prev.z, 0.1) + c.proj.zw;
+        const vec2 camera = (uv - prev_uv) * c.size.xy;
+        const vec2 limited = camera * (c.size.w / max(c.size.w, length(camera)));
+        const vec2 encoded = clamp(floor(limited * 2.0 + 127.5), 0.0, 255.0);
+        if (all(lessThanEqual(abs(encoded - stored), vec2(1.0)))) {
+            motion = camera;
+        }
+    }
+    imageStore(motion_out, p, vec4(-motion / c.size.xy, 0.0, 0.0));
+}

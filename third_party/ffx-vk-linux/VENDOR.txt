@@ -1,0 +1,22 @@
+ffx-vk-linux: runs AMD's FidelityFX SDK 2.4.0 Vulkan DLLs (FSR 4.1.2 / 3.1.6) in a native Linux
+process (PE loader, Win32 and Vulkan calling-convention bridges, AMD's ffx-api). MIT (LICENSE).
+Used by upscaler=amdfsr4 on Linux: built as out/amd_fsr/libffx_vk_linux.so (gpu/CMakeLists.txt
+RNC_BUILD_AMD_FSR, only when libdrm + libdrm_amdgpu are found) and loaded by
+gpu/shadps4/video_core/renderer_vulkan/rnc_upscaler.cpp.
+
+From github.com/DuIslingr/ffx-vk-linux, commit e1d5a415ed78dd5db7c6d00258d06acccb424307
+(2026-11-17), unchanged:
+  src/ (all), include/ffx_vk_linux.h, tools/gen_vk_thunks.py, third_party/ffx/ (AMD's MIT ffx-api
+  headers of FSR SDK 2.4.0, with its README), LICENSE, README.md, docs/FSR4.md,
+  docs/driver-provider.md
+Local changes:
+- CMakeLists.txt: upstream's, trimmed to the library (tools/ffxquery, ffxasync, peinfo and tests/
+  are not vendored).
+
+AMD's DLLs (amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll from the SDK's
+Kits/FidelityFX/signedbin, listed as MIT in the SDK licence) are NOT here: tools/fetch_amd_fsr.py
+fetches them (pinned, SHA-256 checked) into out/amd_fsr/ at package time.
+
+Which GPUs get FSR 4 is the DLL's decision (README "FSR 4 from the SDK's DLL"): AMD RX 7000
+(family 0x91), RX 6000 (0x8F) and 890M-class (0x96). Other AMD GPUs get the DLL's FSR 3.1.6, and
+the runner then uses its own FSR 3.1. On a non-AMD GPU the runner does not load it.

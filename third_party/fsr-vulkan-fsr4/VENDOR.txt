@@ -1,0 +1,18 @@
+FSR 4 (v07 INT8 model) Vulkan provider for the optional FSR 4 add-on (gpu/fsr4_addon), MIT.
+
+From FireBurn's FSR-Vulkan (now UniversalScalers-Vulkan, github.com/FireBurn/UniversalScalers-Vulkan,
+commit 69fecd7c477a87aff148d41d3b454cb40295f154, 2026-10-30), unchanged except where marked "rnc:":
+  include/ffx_vk_fsr4_v07.h, ffx_vk_fsr4_v07_assets.h, ffx_vk_fsr4_v07_schedule.h,
+          ffx_vk_fsr4_v07_types.h, ffx_vk_vulkan_compat.h
+  src/ffx_vk_fsr4_v07.c, ffx_vk_fsr4_v07_assets.c, ffx_vk_fsr4_v07_provider.c,
+      ffx_vk_fsr4_v07_schedule.c
+LICENSE.txt and NOTICE.md are FSR-Vulkan's.
+
+Local changes:
+- src/ffx_vk_fsr4_v07.c toVkFmt: FFX_SURFACE_FORMAT_R10G10B10A2_UNORM maps to
+  VK_FORMAT_A2B10G10R10_UNORM_PACK32 (the game's tone-mapped colour goes in as it is).
+
+The model files (SPIR-V passes and INT8 weights, ~15 MB for 1080p output) are NOT here: they are
+fetched by tools/fetch_fsr4_models.py (pinned, SHA-256 checked) from FireBurn/Q2RTX
+baseq2/fsr4_shaders, generated from AMD's MIT-licensed FSR 4 source (see that folder's
+LICENSE-FSR4-v07.txt, copied next to the models).

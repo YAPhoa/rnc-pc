@@ -1,0 +1,32 @@
+FSR 3.1 upscaler for the runner (libamd_fidelityfx_vk.so / amd_fidelityfx_vk.dll), MIT. Built by
+CMakeLists.txt from these sources only; no prebuilt binaries.
+
+ffx-api/            AMD FidelityFX SDK v1.1.4 (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK,
+                    commit c6efa6bf7f2027b3ec94f28578bb5965eabb9e55, 2025-05-08), ffx-api/: the
+                    public headers (include/, DX12 headers left out) and the sources of the API
+                    layer and the FSR 3.1 upscaler provider (src/; the FSR 2, frame generation,
+                    swapchain and driver-override providers left out). LICENSE.txt is the SDK's.
+sdk/                The SDK v1.1.4 sdk/ subset for the FSR 3.1.4 upscaler and the Vulkan backend
+                    as made portable by FireBurn's FSR-Vulkan (now UniversalScalers-Vulkan,
+                    github.com/FireBurn/UniversalScalers-Vulkan, commit
+                    69fecd7c477a87aff148d41d3b454cb40295f154, upstream/ffx-1.1.4/sdk; its changes
+                    are listed in its UPSTREAM.md, hashes in portability/FSR-Vulkan-CURRENT_SHA256SUMS).
+                    Frame interpolation, optical flow and FSR 3 (combined) sources left out; only
+                    gpu/frameinterpolation/ffx_frameinterpolation_resources.h is kept (included by
+                    gpu/fsr3/ffx_fsr3_resources.h). The GLSL passes under
+                    sdk/src/backends/vk/shaders/fsr3upscaler are the sources of generated/.
+generated/vk/fsr3upscaler/
+                    FSR-Vulkan's generated/ffx-1.1.4/vk/fsr3upscaler: the SPIR-V permutation tables
+                    and reflection data of those passes (FidelityFX_SC v1.1.4 + glslangValidator,
+                    reproduced by FSR-Vulkan's tools/generate_fsr3upscaler_shaders.sh; SHA256SUMS).
+portability/        FSR-Vulkan's src/ffx_1_1_4_portability.hpp (MSVC CRT helpers for other
+                    compilers). LICENSE-FSR-Vulkan.txt and NOTICE-FSR-Vulkan.md are FSR-Vulkan's.
+rnc/                Ours (MIT): the provider list (FSR 3.1 upscaler only, after eFMann/
+                    shadPS4-Bloodborne-DLSS-FSR fsr3_linux/ffx_provider_linux.cpp), the enabled
+                    feature hand-over and the forced compatibility header.
+
+Local changes, marked "rnc:":
+- ffx-api/src/backends.cpp: the Vulkan device context gets the features the host enabled
+  (rncFfxEnabledFeatures, set by the host through the exported rncFfxSetEnabledFeatures).
+- sdk/src/backends/vk/ffx_vk.cpp: device-local requests fall back to host-visible device-local
+  memory types when there is no other (integrated GPUs; after eFMann's fsr3_linux patch).
