@@ -40,7 +40,7 @@ if [[ -z $exe ]] && ninja -C out/gpu -t targets all 2>/dev/null | grep -q '^ffx_
     lib_targets+=(ffx_vk_linux) libs+=(amd_fsr/libffx_vk_linux.so)
 fi
 if ! ninja -C out/gpu "${targets[@]}" "${lib_targets[@]}" > out/gpu-build.log 2>&1; then
-    grep -v '^\[' out/gpu-build.log | tail -40 >&2
+    sed '/^[[]/d' out/gpu-build.log | tail -40 >&2
     echo 'Build failed (full log: out/gpu-build.log)' >&2; exit 1
 fi
 for target in "${targets[@]}"; do cp "out/gpu/$target$exe" out/; done
@@ -67,7 +67,7 @@ if [[ -n ${DLSS_SDK_ROOT:-} ]]; then
     cmake -S gpu/dlss_bridge -B out/dlss -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$cxx" \
         -DDLSS_SDK_ROOT="$DLSS_SDK_ROOT" >/dev/null
     if ! ninja -C out/dlss > out/dlss-build.log 2>&1; then
-        grep -v '^\[' out/dlss-build.log | tail -40 >&2
+        sed '/^[[]/d' out/dlss-build.log | tail -40 >&2
         echo 'DLSS bridge build failed (full log: out/dlss-build.log)' >&2; exit 1
     fi
     if [[ -n $exe ]]; then

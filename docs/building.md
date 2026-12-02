@@ -69,7 +69,8 @@ CC=clang-18 CXX=clang++-18 bash build.sh --test
 
 Optional upscaler parts, none of them needed to build or play:
 - `upscaler=amdfsr4`: ffx-vk-linux (`third_party/ffx-vk-linux`) builds into `out/gpu/amd_fsr/` when
-  libdrm with libdrm_amdgpu, OpenSSL, SPIRV-Tools and `vk.xml` are found (Fedora: `libdrm-devel`).
+  libdrm with libdrm_amdgpu, OpenSSL, SPIRV-Tools, SPIRV-Headers and `vk.xml` are found (Fedora:
+  `libdrm-devel spirv-headers-devel`).
   AMD's FSR SDK 2.4.0 DLLs come from `python3 tools/fetch_amd_fsr.py` (pinned, SHA-256 checked),
   and `tools/package.py` puts them in the release's `amd_fsr/` (the FSR 4 add-on, `out/fsr4/`, goes
   in its `fsr4/`).

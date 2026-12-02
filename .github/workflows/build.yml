@@ -53,6 +53,10 @@ jobs:
       - name: Build and run the runtime tests
         run: bash build.sh --test
 
+      - name: Build log (failed build)
+        if: failure()
+        run: tail -n 80 out/gpu-build.log || true
+
       - name: Python tests
         run: cd tests && python -m unittest discover -p "test_*.py"
 
