@@ -101,7 +101,19 @@ public:
     virtual bool Sharpens() const {
         return false;
     }
-    /// Records the upscale into `command`.
+    /// rnc: before the backend is listed as available (RncUpscaler::Init): a context of `desc`'s ratio at a
+    /// small size and one upscale of the backend's own images, submitted and waited for, so that a
+    /// runtime that makes its passes on the first dispatch (AMD FSR 4.1's model) fails here. true: it ran.
+    virtual bool Probe(const UpscaleContextDesc&) {
+        return true;
+    }
+    /// rnc: true once the backend cannot upscale again this run (an Evaluate failed for good: AMD FSR
+    /// 4.1 whose shaders could not be made); the runner then falls back from it at the next frame
+    /// boundary (RncUpscaler::Fallback). A frame's failure alone (Evaluate false) skips that frame.
+    virtual bool Broken() const {
+        return false;
+    }
+    /// Records the upscale into `command`. false: it failed (logged).
     virtual bool Evaluate(vk::CommandBuffer command, const UpscaleImage& color,
                           const UpscaleImage& depth, const UpscaleImage& motion,
                           const UpscaleImage& output, const UpscaleFrame& frame) = 0;
@@ -117,10 +129,18 @@ std::unique_ptr<UpscalerBackend> CreateDlssBackend(const Instance& instance);
 /// amd_fsr/ holds it, so the device enables the features FSR 4's passes need (compute shader
 /// derivatives) when the GPU has them.
 bool RncUpscalerWantsFsr4();
+/// rnc: before the device is created: whether the setting may pick AMD FSR 4.1 and amd_fsr/ holds it,
+/// so the device enables FP8 cooperative matrices (its FP8 network) when the GPU has them.
+bool RncUpscalerWantsAmdFsr4();
 /// rnc: whether backend (RncUpscale::Backend) can start here: its files next to the executable and,
 /// for DLSS and AMD FSR 4.1, a GPU of the vendor (PCI id) they need. Off and auto always can. For the
 /// Display page's choices (gpu/shim/rnc_display_page.cpp).
 bool RncUpscalerInstalled(int backend, uint32_t vendor_id);
+/// rnc: whether backend (RncUpscale::Backend) runs on this PC: installed, the device features its
+/// passes need, its runtime's own support query and (AMD FSR 4.1) a probe upscale, checked once at
+/// start (RncUpscaler::Init); false from then on for one that failed while running. Off and auto
+/// always. For the Display page's choices (vk_presenter.cpp) and the start's candidates.
+bool RncUpscalerAvailable(int backend);
 /// rnc: whether DLSS runs on this GPU: an NVIDIA one NGX reports DLSS support for (an RTX GPU
 /// with a recent enough driver), with the device extensions NGX needs. Asks NGX once, without
 /// starting it, when this start did not already (the setting not auto or dlss). For the Display page.
@@ -238,8 +258,18 @@ private:
     /// leaves the game's own passes (Running false).
     void Switch();
     /// The first of `setting`'s candidates that creates a context for the game's render size;
-    /// backends are made once and kept (their runtimes stay loaded). false: none.
+    /// backends are made once and kept (their runtimes stay loaded), one that failed is skipped. false: none.
     bool Start(int setting);
+    /// Once, in Init: which backends run here (available), each logging why not.
+    void CheckAvailable();
+public:
+    /// RncUpscalerAvailable.
+    bool Available(int b) const;
+private:
+    /// GPU thread, at a frame boundary after the running backend's Evaluate failed (AMD FSR 4.1 when
+    /// AMD's shaders cannot be made): it is not used again this run, and the setting's next candidate
+    /// starts as for a switch.
+    void Fallback();
     /// The upscaler's own images and passes, made at the first start.
     bool MakeResources();
     /// Forgets the frame's images and decisions: a backend starts with no history.
@@ -248,6 +278,9 @@ private:
     UpscalerBackend* backend{};
     std::array<std::unique_ptr<UpscalerBackend>, 6> made; ///< by RncUpscale::Backend, kept for the run
     std::array<bool, 6> tried{};
+    std::array<bool, 6> failed{};             ///< backends whose Evaluate failed: not started again
+    std::array<std::atomic<bool>, 6> available{}; ///< CheckAvailable, then false for a failed one
+    std::atomic<bool> evaluate_failed{false}; ///< set by the recording thread (RecordUpscale), read by Advance
     std::atomic<bool> running{false};
     int handled = 0;            ///< the upscaler setting Init or Switch last acted on
     int current = 0;            ///< the backend running (RncUpscale::Backend), Off for none

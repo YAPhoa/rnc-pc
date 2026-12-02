@@ -58,7 +58,10 @@ for name in sorted(wanted):
     decl = ", ".join(t for t, _ in params) or "void"
     args = ", ".join(n for _, n in params)
     out.append(f"static PFN_{name} r_{name};")
-    out.append(f"static __attribute__((ms_abi)) {ret} w_{name}({decl}) {{ return r_{name}({args}); }}")
+    # rnc: a command the DLL records after one of its shaders failed in the same call is left out
+    # (recordingStopped, vk_thunks.cpp): FSR 4 goes on to bind the pipelines it could not make.
+    stop = "if (recordingStopped()) return; " if name.startswith("vkCmd") and ret == "void" else ""
+    out.append(f"static __attribute__((ms_abi)) {ret} w_{name}({decl}) {{ {stop}return r_{name}({args}); }}")
     table.append(f'    {{"{name}", reinterpret_cast<PFN_vkVoidFunction*>(&r_{name}), reinterpret_cast<PFN_vkVoidFunction>(&w_{name})}},')
 out.append("")
 out.append("static const VkThunk kThunks[] = {")

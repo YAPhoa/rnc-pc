@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Linux build dependencies on Ubuntu 24.04 (.github/workflows/build.yml). Its glibc (2.39) is the
 # oldest one players can have: SteamOS, Bazzite/Fedora, Debian 13 and Ubuntu 24.04 or newer.
-# What 24.04 lacks or ships too old is built into /usr/local: Vulkan-Headers, VMA, SDL3.
+# What 24.04 lacks or ships too old is built into /usr/local: Vulkan-Headers, VMA, SDL3,
+# SPIRV-Headers and SPIRV-Tools.
 set -euo pipefail
 sudo=$([[ $(id -u) == 0 ]] || echo sudo)
 export DEBIAN_FRONTEND=noninteractive
@@ -41,4 +42,19 @@ cmake -S "$work/SDL3-$SDL" -B "$work/sdl" -G Ninja -DCMAKE_BUILD_TYPE=Release -D
     -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF >/dev/null
 ninja -C "$work/sdl" >/dev/null
 $sudo ninja -C "$work/sdl" install >/dev/null
+# SPIRV-Headers and SPIRV-Tools (static, for ffx-vk-linux: upscaler=amdfsr4): 24.04's SPIRV-Tools
+# (2023) predates SPV_EXT_float8 (v2025.3), and ffx-vk-linux, which parses AMD's shaders with it,
+# rejects FSR 4's on RX 9000 GPUs (capability 4213, Float8CooperativeMatrixEXT).
+SPIRV=${SPIRV:-vulkan-sdk-1.4.357.0}
+git clone -q --depth 1 -b "$SPIRV" https://github.com/KhronosGroup/SPIRV-Headers "$work/spirv-headers"
+git clone -q --depth 1 -b "$SPIRV" https://github.com/KhronosGroup/SPIRV-Tools "$work/spirv-tools"
+cmake -S "$work/spirv-headers" -B "$work/spirv-headers/build" -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local \
+    -DSPIRV_HEADERS_ENABLE_TESTS=OFF >/dev/null
+$sudo cmake --install "$work/spirv-headers/build" >/dev/null
+cmake -S "$work/spirv-tools" -B "$work/spirv-tools/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
+    -DSPIRV-Headers_SOURCE_DIR="$work/spirv-headers" -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON \
+    -DSPIRV_WERROR=OFF -DSPIRV_TOOLS_BUILD_STATIC=ON >/dev/null
+ninja -C "$work/spirv-tools/build" >/dev/null
+$sudo ninja -C "$work/spirv-tools/build" install >/dev/null
 $sudo ldconfig

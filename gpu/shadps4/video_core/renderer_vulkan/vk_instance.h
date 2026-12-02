@@ -66,6 +66,12 @@ public:
                (vk11_props.subgroupSupportedStages & vk::ShaderStageFlagBits::eCompute);
     }
 
+    /// rnc: AMD FSR 4.1's FP8 network can run: FP8 cooperative matrices enabled (VK_KHR_cooperative_matrix,
+    /// VK_EXT_shader_float8; only when amdfsr4 may be picked, RncUpscalerWantsAmdFsr4).
+    bool IsFloat8CooperativeMatrixEnabled() const {
+        return float8_cooperative_matrix;
+    }
+
     /// Largest VkBuffer the driver allows (2 GiB on AMD's Windows driver).
     u64 GetMaxBufferSize() const {
         return vk13_props.maxBufferSize;
@@ -599,6 +605,13 @@ private:
     bool image_view_min_lod{};
     bool shader_clock{};
     bool compute_shader_derivatives{}; ///< rnc: VK_KHR_compute_shader_derivatives, linear groups
+    bool float8_cooperative_matrix{};  ///< rnc: AMD FSR 4.1's FP8 network (IsFloat8CooperativeMatrixEnabled)
+    bool coop_matrix1{};               ///< rnc: with it, VK_EXT_cooperative_matrix_maintenance1's conversions
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR coop_matrix_features{}; ///< rnc: chained at device creation
+    VkPhysicalDeviceShaderFloat8FeaturesEXT float8_features{};
+#ifdef VK_EXT_cooperative_matrix_maintenance1
+    VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT coop_matrix1_features{};
+#endif
     bool pipeline_executable_properties{}; // rnc: RNC_WAVE_STATS=1 (vk_wave_stats.h)
     bool amd_shader_info{};                // rnc: with it, VK_AMD_shader_info when present
     bool supports_memory_budget{};

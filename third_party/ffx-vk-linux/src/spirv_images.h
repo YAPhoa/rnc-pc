@@ -8,7 +8,9 @@
 
 namespace ffxvk {
 
-enum class ImageRewriteStatus { Unchanged, Rewritten, Invalid };
+// rnc: Unparsed: SPIRV-Tools could not parse the module (an enumerant newer than its grammar, such as
+// Float8CooperativeMatrixEXT before v2025.3); nothing was checked or changed, error says why.
+enum class ImageRewriteStatus { Unchanged, Rewritten, Invalid, Unparsed };
 
 struct ImageRewrite {
     ImageRewriteStatus status = ImageRewriteStatus::Unchanged;

@@ -28,9 +28,21 @@ uint64_t secondProviderId();
 // requests reach and which GPU family that instance is told (adapter.cpp).
 void setModel(int model);
 int model();
+// rnc: the program's device lacks FP8 cooperative matrices: AMD's DLLs are shown a GPU without VK_EXT_shader_float8
+// (its extension and features hidden, vk_thunks.cpp) and, on one whose own network is the FP8 one, RDNA 3's family
+// (adapter.cpp), so that they take FSR 4's INT8 network. ffxvkFsr4Int8.
+void setInt8Model(bool on);
+bool int8ModelWanted();
 
 // The upscaler whose context this thread is making or dispatching (its major version, 0: none or unknown) and the
 // program's physical device: FSR 4's images are made differently (vk_thunks.cpp, "linear tiling").
 void setUpscaler(int major, VkPhysicalDevice device);
+
+// rnc: what failed during this thread's current call into the DLLs (empty: nothing): a shader module (its
+// normalization, spirv_images.cpp, or the driver) or a compute pipeline. From the first failure on, the commands the
+// DLL records in that call are left out, so that a pass whose pipeline is missing never reaches the driver.
+// clearCallFailure starts a call (ffxvk.cpp).
+void clearCallFailure();
+const std::string& callFailed();
 
 } // namespace ffxvk

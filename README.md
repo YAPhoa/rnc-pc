@@ -252,12 +252,16 @@ experimental, off by default, and switches immediately from **VIDEO OPTIONS** in
 | --- | --- |
 | `fsr3` | AMD FSR 3.1 (bundled): works on any GPU. |
 | `fsr4` | FSR 4 (`fsr4/` in the release). Needs int8, fp16, and integer dot product shader support. |
-| `amdfsr4` | AMD FSR 4.1 via AMD's runtime (`amd_fsr/` in the release). AMD GPUs only; untested. |
+| `amdfsr4` | AMD FSR 4.1 via AMD's runtime (`amd_fsr/` in the release). AMD GPUs AMD's runtime offers FSR 4 on (RX 9000 with its FP8 network, RX 7000, RX 6000); checked with a test upscale at start. |
 | `dlss` | NVIDIA DLSS, or DLAA at native resolution (NVIDIA RTX). Not bundled: see [Adding DLSS](#adding-dlss). |
 | `auto` | Uses DLSS if available, otherwise FSR 4, otherwise FSR 3.1. |
 
-If an upscaler fails to start, the game falls back to FSR 3.1. `upscale_quality` sets the internal
-render scale: `quality` (1.5x), `balanced` (1.7x), `performance` (2x), `ultra_performance` (3x), or
+**VIDEO OPTIONS** lists only the upscalers that run on this PC (checked once at start). If an upscaler
+in `settings.ini` doesn't run here, fails to start, or fails while running, the game falls back to
+FSR 3.1 (`amdfsr4` to `fsr4` first, then FSR 3.1) and the menu shows the one in use. `auto` picks
+only from those that run. `RNC_AMD_FSR_INT8=1` makes `amdfsr4` use AMD's INT8 network on an RX 9000.
+
+`upscale_quality` sets the internal render scale: `quality` (1.5x), `balanced` (1.7x), `performance` (2x), `ultra_performance` (3x), or
 `native` (anti-aliasing only: DLAA or FSR Native AA). Changes to `upscale_quality` apply on next
 launch. `sharpness` (`0` = off, up to `10`) applies AMD RCAS sharpening without affecting the HUD.
 

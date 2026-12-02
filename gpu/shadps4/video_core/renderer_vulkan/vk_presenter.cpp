@@ -479,13 +479,9 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
       swapchain{instance, window}, runtime{instance, draw_scheduler},
       rasterizer{std::make_unique<Rasterizer>(instance, draw_scheduler, runtime, liverpool)},
       texture_cache{rasterizer->GetTextureCache()} {
-    // rnc: the Display page lists the upscalers whose files are here and that run on this GPU.
-    RncDisplayPage::SetBackendCheck(
-        [vendor = instance.GetVendorID(), vk_instance = instance.GetInstance(),
-         physical = instance.GetPhysicalDevice()](int backend) {
-            return RncUpscalerInstalled(backend, vendor) &&
-                   (backend != RncUpscale::Dlss || RncDlssSupported(vk_instance, physical));
-        });
+    // rnc: the Display page lists the upscalers that run on this PC (checked at start,
+    // RncUpscaler::CheckAvailable; one that fails while running goes).
+    RncDisplayPage::SetBackendCheck([](int backend) { return RncUpscalerAvailable(backend); });
     const u32 num_images = swapchain.GetImageCount();
     const vk::Device device = instance.GetDevice();
 

@@ -68,7 +68,7 @@ ImageRewrite rewriteHalfImageTypes(std::span<const uint32_t> code, bool driverCo
     std::string problem = diagnostic && diagnostic->error ? diagnostic->error : "invalid SPIR-V instruction stream";
     spvDiagnosticDestroy(diagnostic);
     spvContextDestroy(context);
-    if (parsed != SPV_SUCCESS) return invalid(problem);
+    if (parsed != SPV_SUCCESS) return {ImageRewriteStatus::Unparsed, {}, std::move(problem)};   // rnc
 
     std::unordered_set<uint32_t> halves;
     std::unordered_set<uint32_t> defined;

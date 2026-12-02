@@ -326,6 +326,7 @@ const Texts& T() {
 
 std::mutex mutex;
 BackendCheck backend_check;
+bool upscalers_changed = false; // UpscalersChanged: UPSCALER's choices made again at its next Show
 Available graphics_check, sharpen_check; // SetAvailable; empty: the loader's and RncSharpen's
 Available controls_check;                // SetControlsAvailable; empty: the loader's
 std::vector<Choice> fixed[RowCount];
@@ -631,6 +632,11 @@ void SetBackendCheck(BackendCheck check) {
     backend_check = std::move(check);
 }
 
+void UpscalersChanged() {
+    std::scoped_lock lock{mutex};
+    upscalers_changed = true;
+}
+
 void SetAvailable(Available graphics, Available sharpen) {
     std::scoped_lock lock{mutex};
     graphics_check = std::move(graphics);
@@ -696,6 +702,7 @@ void Reset() {
         fixed[r].clear();
         is_fixed[r] = false;
     }
+    upscalers_changed = false;
 }
 
 View Show(int row, const Localize& localize) {
@@ -711,6 +718,10 @@ View Show(int row, const Localize& localize) {
         return view;
     }
     view.id = FirstId + row;
+    if (row == Upscaler && upscalers_changed) {
+        is_fixed[row] = false;
+        upscalers_changed = false;
+    }
     const auto& choices = Choices(row);
     const char* env = LockedBy(row);
     // A locked row shows the value in effect; the others what settings.ini holds.
@@ -719,9 +730,15 @@ View Show(int row, const Localize& localize) {
     for (size_t i = 0; i < choices.size(); ++i) {
         if (choices[i].value == current) selected = int(i);
     }
-    if (selected < 0 && row == Upscaler) { // one this PC cannot run: it falls back to FSR 3.1
+    if (selected < 0 && row == Upscaler) { // one this PC cannot run: the one it falls back to (Choose)
+        const auto can = [](int b) { return backend_check ? backend_check(b) : b == RncUpscale::Fsr3; };
+        RncSettings::Values v;
+        RncSettings::Parse(v, "upscaler", current);
+        const RncUpscale::Available a{can(RncUpscale::Fsr3), can(RncUpscale::Fsr4), can(RncUpscale::AmdFsr4),
+                                      can(RncUpscale::Dlss)};
+        const int fallback = RncUpscale::Choose(v.upscaler, a);
         for (size_t i = 0; i < choices.size(); ++i) {
-            if (choices[i].value == RncUpscale::BackendKeys[RncUpscale::Fsr3]) selected = int(i);
+            if (choices[i].value == RncUpscale::BackendKeys[fallback]) selected = int(i);
         }
     }
     if (env) {

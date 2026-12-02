@@ -31,6 +31,7 @@
 
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "rnc_display_page.h"
 #include "rnc_settings.h"
 #include "rnc_sharpen.h"
 #include "rnc_upscaler_math.h"
@@ -204,6 +205,77 @@ FfxApiResource ToFfx(const UpscaleImage& image, bool writable) {
     return result;
 }
 
+// Records with `record` into a command buffer of its own and waits for it on the graphics queue.
+template <typename F>
+bool SubmitAndWait(const Instance& instance, F&& record) {
+    const vk::Device device = instance.GetDevice();
+    auto [pr, pool] = device.createCommandPool({.flags = vk::CommandPoolCreateFlagBits::eTransient,
+                                                .queueFamilyIndex = instance.GetGraphicsQueueFamilyIndex()});
+    if (pr != vk::Result::eSuccess) return false;
+    auto [ar, buffers] = device.allocateCommandBuffers(
+        {.commandPool = pool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = 1});
+    auto [fr, fence] = device.createFence({});
+    bool ok = ar == vk::Result::eSuccess && fr == vk::Result::eSuccess;
+    const vk::CommandBuffer cmd = ok ? buffers[0] : vk::CommandBuffer{};
+    ok = ok && cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}) == vk::Result::eSuccess;
+    ok = ok && record(cmd);
+    ok = ok && cmd.end() == vk::Result::eSuccess;
+    if (ok) {
+        const vk::SubmitInfo submit{.commandBufferCount = 1, .pCommandBuffers = &cmd};
+        {
+            std::scoped_lock lock{Scheduler::submit_mutex};
+            ok = instance.GetGraphicsQueue().submit(submit, fence) == vk::Result::eSuccess;
+        }
+        ok = ok && device.waitForFences(fence, vk::True, UINT64_MAX) == vk::Result::eSuccess;
+    }
+    if (fr == vk::Result::eSuccess) device.destroyFence(fence);
+    device.destroyCommandPool(pool);
+    return ok;
+}
+
+// A device-local 2D image with a view, for a backend's probe (FfxBackend::Probe); empty on failure.
+struct ProbeImage {
+    vk::Device device;
+    vk::Image image;
+    vk::DeviceMemory memory;
+    vk::ImageView view;
+    vk::Format format;
+    vk::Extent2D extent;
+    ProbeImage(const Instance& instance, vk::Extent2D size, vk::Format f, vk::ImageUsageFlags usage)
+        : device{instance.GetDevice()}, format{f}, extent{size} {
+        auto [r, img] = device.createImage({.imageType = vk::ImageType::e2D, .format = f,
+                                            .extent = {size.width, size.height, 1}, .mipLevels = 1,
+                                            .arrayLayers = 1, .samples = vk::SampleCountFlagBits::e1,
+                                            .tiling = vk::ImageTiling::eOptimal, .usage = usage});
+        if (r != vk::Result::eSuccess) return;
+        image = img;
+        const auto req = device.getImageMemoryRequirements(image);
+        const auto props = instance.GetPhysicalDevice().getMemoryProperties();
+        u32 type = ~0u;
+        for (u32 i = 0; i < props.memoryTypeCount && type == ~0u; ++i) {
+            if ((req.memoryTypeBits >> i & 1) &&
+                (props.memoryTypes[i].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal))
+                type = i;
+        }
+        if (type == ~0u) return;
+        auto [mr, m] = device.allocateMemory({.allocationSize = req.size, .memoryTypeIndex = type});
+        if (mr != vk::Result::eSuccess) return;
+        memory = m;
+        if (device.bindImageMemory(image, memory, 0) != vk::Result::eSuccess) return;
+        auto [vr, v] = device.createImageView({.image = image, .viewType = vk::ImageViewType::e2D, .format = f,
+                                               .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}});
+        if (vr == vk::Result::eSuccess) view = v;
+    }
+    ~ProbeImage() {
+        if (view) device.destroyImageView(view);
+        if (image) device.destroyImage(image);
+        if (memory) device.freeMemory(memory);
+    }
+    explicit operator bool() const {
+        return bool(view);
+    }
+};
+
 // AMD FSR SDK 2.x numbers the Vulkan backend description FFX_API_MAKE_BACKEND_SUB_ID(VK, 0x03)
 // and wants the upscaler API version chained (eFMann's fork: SDK 2.4.0, upscaler 4.1.2).
 constexpr ffxStructType_t AmdFsrBackendVkType = 0x01000003u;
@@ -287,7 +359,18 @@ public:
             Say("{} not found", path.string());
             return {};
         }
+        // AMD FSR 4.1's network by what the device runs (as AMD's driver picks it): FP8 cooperative
+        // matrices (RX 9000's network), else INT8 dot products (RX 7000's), else none.
+        const char* force_int8 = std::getenv("RNC_AMD_FSR_INT8");
+        const bool fp8 = instance.IsFloat8CooperativeMatrixEnabled() && !(force_int8 && force_int8[0] == '1');
+        if (runtime == Runtime::AmdFsr && !fp8 && !instance.IsFsr4Capable()) {
+            Say("AMD FSR 4.1: this device has neither FP8 cooperative matrices nor what the INT8 network needs (INT8 "
+                "dot products, FP16, compute shader derivatives, quad subgroup operations)");
+            return {};
+        }
         auto b = std::unique_ptr<FfxBackend>{new FfxBackend};
+        b->instance = &instance;
+        b->network = runtime != Runtime::AmdFsr ? "" : fp8 ? "the GPU's own network" : "INT8 network";
         b->runtime = runtime;
         b->module = RncLibrary::Load(path);
         b->create = RncLibrary::Find<PfnFfxCreateContext>(b->module, "ffxCreateContext");
@@ -310,6 +393,11 @@ public:
                     !load ? "no ffxvkLoad" : error && error() ? error() : "unknown error");
                 return {};
             }
+            b->error = error;
+            // Without FP8 cooperative matrices on this device (RNC_AMD_FSR_INT8=1 as well), AMD's DLLs are
+            // asked for the INT8 network where the GPU's own would be the FP8 one (before their first query).
+            using Int8Fn = void (*)(int);
+            if (const auto int8 = RncLibrary::Find<Int8Fn>(b->module, "ffxvkFsr4Int8")) int8(!fp8);
         }
 #endif
         b->device = instance.GetDevice();
@@ -342,7 +430,7 @@ public:
     }
 
     std::string Name() const override {
-        return runtime == Runtime::AmdFsr ? fmt::format("AMD FSR {} ({})", version, file)
+        return runtime == Runtime::AmdFsr ? fmt::format("AMD FSR {} ({}, {})", version, file, network)
                                           : fmt::format("FSR 3.1 ({})", file);
     }
 
@@ -368,7 +456,7 @@ public:
         create.fpMessage = FfxMessage;
         if (const auto result = create_ctx(create); result != FFX_API_RETURN_OK) {
             context = {};
-            Say("{} context creation failed (ffx-api {})", Name(), result);
+            Say("{} context creation failed (ffx-api {}{})", Name(), result, Why());
             return false;
         }
         desc = d;
@@ -388,6 +476,71 @@ public:
     }
     bool Sharpens() const override {
         return true; // FSR 3.1 and AMD FSR 4.1: enableSharpening + sharpness
+    }
+
+    // AMD FSR 4.1 makes its model (its shaders and pipelines) on the first dispatch, and AMD's DLL only
+    // asserts when that fails: one upscale here, at 384x216 output, of images that hold nothing, and the
+    // context goes. ffx-vk-linux fails the dispatch, its commands left out, when a shader cannot be made.
+    bool Probe(const UpscaleContextDesc& d) override {
+        if (runtime != Runtime::AmdFsr) return true;
+        const vk::Extent2D out_size{384, 216};
+        const float ratio = std::max(1.0f, float(d.output.width) / float(std::max(1u, d.render.width)));
+        const vk::Extent2D in_size{std::max(1u, u32(out_size.width / ratio)), std::max(1u, u32(out_size.height / ratio))};
+        UpscaleContextDesc probe = d;
+        probe.render = in_size;
+        probe.output = out_size;
+        const auto started = std::chrono::steady_clock::now();
+        if (!CreateContext(probe)) return false;
+        using U = vk::ImageUsageFlagBits;
+        const ProbeImage color{*instance, in_size, d.hdr ? vk::Format::eR16G16B16A16Sfloat : vk::Format::eA2B10G10R10UnormPack32,
+                               U::eSampled | U::eStorage};
+        const ProbeImage depth{*instance, in_size, vk::Format::eR32Sfloat, U::eSampled | U::eStorage};
+        const ProbeImage motion{*instance, in_size, vk::Format::eR16G16Sfloat, U::eSampled | U::eStorage};
+        const ProbeImage output{*instance, out_size, vk::Format::eR16G16B16A16Sfloat, U::eSampled | U::eStorage};
+        bool evaluated = false;
+        const bool ran = color && depth && motion && output && SubmitAndWait(*instance, [&](vk::CommandBuffer cmd) {
+            const auto to = [](const ProbeImage& i, vk::ImageLayout layout, vk::AccessFlags access) {
+                return vk::ImageMemoryBarrier{.srcAccessMask = {}, .dstAccessMask = access, .oldLayout = vk::ImageLayout::eUndefined,
+                                              .newLayout = layout, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                              .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = i.image,
+                                              .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
+            };
+            using L = vk::ImageLayout;
+            using A = vk::AccessFlagBits;
+            const std::array barriers{to(color, L::eShaderReadOnlyOptimal, A::eShaderRead),
+                                      to(depth, L::eShaderReadOnlyOptimal, A::eShaderRead),
+                                      to(motion, L::eShaderReadOnlyOptimal, A::eShaderRead),
+                                      to(output, L::eGeneral, A::eShaderWrite)};
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eComputeShader, {}, {}, {},
+                                barriers);
+            const auto image = [](const ProbeImage& i, vk::ImageLayout layout) {
+                return UpscaleImage{i.image, i.view, i.format, i.extent, layout};
+            };
+            UpscaleFrame f{};
+            f.motion_scale_x = float(in_size.width);
+            f.motion_scale_y = float(in_size.height);
+            f.frame_ms = 16.7f;
+            f.near_plane = 1.0f;
+            f.far_plane = 0.1f;
+            f.fov_y = 1.0f;
+            f.reset = true;
+            evaluated = Evaluate(cmd, image(color, L::eShaderReadOnlyOptimal), image(depth, L::eShaderReadOnlyOptimal),
+                                 image(motion, L::eShaderReadOnlyOptimal), image(output, L::eGeneral), f);
+            return true; // (submitted either way: what was recorded before a failure is whole)
+        });
+        DestroyContext();
+        if (!ran || !evaluated) {
+            Say("AMD FSR 4.1: the probe upscale failed{}", ran ? "" : " (its images or submission)");
+            return false;
+        }
+        Say("AMD FSR 4.1: probe upscale {}x{} -> {}x{} ran ({} ms, its model made)", in_size.width, in_size.height,
+            out_size.width, out_size.height,
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
+        return true;
+    }
+
+    bool Broken() const override {
+        return broken;
     }
 
     bool Evaluate(vk::CommandBuffer command, const UpscaleImage& color, const UpscaleImage& depth,
@@ -416,7 +569,10 @@ public:
         d.viewSpaceToMetersFactor = 1.0f;
         d.flags = desc->hdr ? 0u : FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
         if (const auto result = dispatch(&context, &d.header); result != FFX_API_RETURN_OK) {
-            Say("{} dispatch failed (ffx-api {})", Name(), result);
+            // ffx-vk-linux fails the dispatch, leaving out its commands, when AMD's shaders cannot be made
+            // (FSR 4 makes its model on the first one): the runner falls back (RncUpscaler::Fallback).
+            Say("{} dispatch failed (ffx-api {}{})", Name(), result, Why());
+            broken = true;
             return false;
         }
         return true;
@@ -427,6 +583,11 @@ private:
     ffxReturnCode_t create_ctx(ffxCreateContextDescUpscale& c) {
         return create(&context, &c.header, nullptr);
     }
+    /// ffx-vk-linux's reason for the last failure (", ..."), empty without one.
+    std::string Why() const {
+        const char* text = error ? error() : nullptr;
+        return text && text[0] ? fmt::format(": {}", text) : std::string{};
+    }
 
     Runtime runtime{};
     std::string version, file;
@@ -435,6 +596,10 @@ private:
     PfnFfxDestroyContext destroy{};
     PfnFfxQuery query{};
     PfnFfxDispatch dispatch{};
+    const char* (*error)(){}; ///< ffx-vk-linux's ffxvkError (AMD FSR 4.1 on Linux)
+    const Instance* instance{};
+    std::string network;      ///< AMD FSR 4.1: which network the device's features asked for
+    std::atomic<bool> broken{false}; ///< a dispatch failed (ffx-api): every later one does too (Broken)
     vk::Device device;
     vk::PhysicalDevice physical;
     ffxContext context{};
@@ -600,13 +765,16 @@ bool MayPick(int backend) {
 }
 } // namespace
 
+bool RncUpscalerWantsAmdFsr4() {
+    const auto amd = RncLibrary::ExecutableDirectory() / "amd_fsr";
+    return MayPick(RncUpscale::AmdFsr4) && std::filesystem::is_regular_file(amd / AmdFsrLoader) &&
+           std::all_of(AmdFsrDlls.begin(), AmdFsrDlls.end(),
+                       [&](const char* dll) { return std::filesystem::is_regular_file(amd / dll); });
+}
+
 bool RncUpscalerWantsFsr4() {
     // AMD's FSR 4.1 (amdfsr4, AMD's DLLs in amd_fsr/) uses the same features as the add-on.
-    const auto amd = RncLibrary::ExecutableDirectory() / "amd_fsr";
-    if (MayPick(RncUpscale::AmdFsr4) && std::filesystem::is_regular_file(amd / AmdFsrLoader) &&
-        std::all_of(AmdFsrDlls.begin(), AmdFsrDlls.end(),
-                    [&](const char* dll) { return std::filesystem::is_regular_file(amd / dll); }))
-        return true;
+    if (RncUpscalerWantsAmdFsr4()) return true;
     const auto dir = Fsr4Directory();
     return MayPick(RncUpscale::Fsr4) && std::filesystem::is_regular_file(dir / Fsr4AddonName) &&
            std::filesystem::is_regular_file(dir / Fsr4ModelProbe);
@@ -807,32 +975,9 @@ public:
 
 private:
     DlssBackend() = default;
-    // Records with `record` into a command buffer of its own and waits for it on the graphics queue.
     template <typename F>
     bool Submit(F&& record) {
-        const vk::Device device = instance->GetDevice();
-        auto [pr, pool] = device.createCommandPool({.flags = vk::CommandPoolCreateFlagBits::eTransient,
-                                                    .queueFamilyIndex = instance->GetGraphicsQueueFamilyIndex()});
-        if (pr != vk::Result::eSuccess) return false;
-        auto [ar, buffers] = device.allocateCommandBuffers(
-            {.commandPool = pool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = 1});
-        auto [fr, fence] = device.createFence({});
-        bool ok = ar == vk::Result::eSuccess && fr == vk::Result::eSuccess;
-        const vk::CommandBuffer cmd = ok ? buffers[0] : vk::CommandBuffer{};
-        ok = ok && cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}) == vk::Result::eSuccess;
-        ok = ok && record(cmd);
-        ok = ok && cmd.end() == vk::Result::eSuccess;
-        if (ok) {
-            const vk::SubmitInfo submit{.commandBufferCount = 1, .pCommandBuffers = &cmd};
-            {
-                std::scoped_lock lock{Scheduler::submit_mutex};
-                ok = instance->GetGraphicsQueue().submit(submit, fence) == vk::Result::eSuccess;
-            }
-            ok = ok && device.waitForFences(fence, vk::True, UINT64_MAX) == vk::Result::eSuccess;
-        }
-        if (fr == vk::Result::eSuccess) device.destroyFence(fence);
-        device.destroyCommandPool(pool);
-        return ok;
+        return SubmitAndWait(*instance, std::forward<F>(record));
     }
 
     const Instance* instance{};
@@ -979,6 +1124,7 @@ void RncUpscaler::Init(const Instance& instance_) {
     output = {u32(s.output_width), u32(s.output_height)};
     const auto size = RncUpscale::StartRenderSize({output.width, output.height}, handled, s.upscale_ratio);
     render = {size.width, size.height};
+    CheckAvailable();
     const bool started = handled != RncUpscale::Off && Start(handled);
     if (!started) render = output; // nothing upscales: the game keeps its own size
     phases = RncUpscale::JitterPhases(render.width, output.width);
@@ -1015,6 +1161,14 @@ bool RncUpscaler::Start(int setting) {
     // The first candidate that loads and creates a context (each logs why it cannot). A backend is
     // made once: one that could not load is not tried again, one that loaded keeps its runtime.
     for (const int candidate : RncUpscale::Candidates(setting)) {
+        if (failed[candidate]) {
+            Say("{} failed earlier in this run: not tried again", RncUpscale::BackendNames[candidate]);
+            continue;
+        }
+        if (!Available(candidate)) {
+            Say("{} does not run on this PC (the start's check above says why)", RncUpscale::BackendNames[candidate]);
+            continue;
+        }
         auto& b = made[candidate];
         if (!b && !tried[candidate]) {
             tried[candidate] = true;
@@ -1040,6 +1194,60 @@ bool RncUpscaler::Start(int setting) {
         Say("{} cannot create a context", b->Name());
     }
     return false;
+}
+
+// Which backends run here, once at start (before the setting's start): each backend's own checks
+// (files, GPU vendor, the device features its passes need, its runtime's own support query), made
+// where cheap; AMD FSR 4.1 is also made and runs a probe upscale (FfxBackend::Probe), kept for its
+// start. Only those the setting may pick (RNC_UPSCALER locks it to one and its fallbacks).
+void RncUpscaler::CheckAvailable() {
+    std::string summary;
+    for (int b = RncUpscale::Fsr3; b < RncUpscale::BackendCount; ++b) {
+        bool ok = MayPick(b) && RncUpscalerInstalled(b, instance->GetVendorID());
+        if (MayPick(b) && !ok)
+            Say("{}: not installed{}", RncUpscale::BackendNames[b],
+                b == RncUpscale::AmdFsr4 ? " (amd_fsr/), or not an AMD GPU"
+                : b == RncUpscale::Dlss  ? " (the DLSS bridge and NVIDIA's runtime), or not an NVIDIA GPU"
+                : b == RncUpscale::Fsr4  ? " (fsr4/ with its model files)"
+                                         : "");
+        if (ok && b == RncUpscale::Fsr4 && !instance->IsFsr4Capable()) {
+            Say("FSR 4 add-on: this GPU or driver lacks INT8 dot products, FP16, 8-bit storage or compute shader "
+                "derivatives");
+            ok = false;
+        }
+        if (ok && b == RncUpscale::Dlss) ok = RncDlssSupported(instance->GetInstance(), instance->GetPhysicalDevice());
+        if (ok && b == RncUpscale::AmdFsr4) {
+            tried[b] = true;
+            Say("checking {}", RncUpscale::BackendNames[b]);
+            made[b] = CreateAmdFsr4Backend(*instance);
+            const UpscaleContextDesc desc{render, output, Flag("RNC_UPSCALER_HDR") || NativeHdr(), true};
+            ok = made[b] && made[b]->Probe(desc);
+            if (!ok) made[b].reset();
+        }
+        available[b] = ok;
+        summary += fmt::format("{}{} {}", summary.empty() ? "" : ", ", RncUpscale::BackendKeys[b], ok ? "yes" : "no");
+    }
+    Say("runs on this PC: {}", summary);
+}
+
+bool RncUpscaler::Available(int b) const {
+    return b == RncUpscale::Off || b == RncUpscale::Auto ||
+           (b > RncUpscale::Auto && b < RncUpscale::BackendCount && available[b].load(std::memory_order_relaxed));
+}
+
+bool RncUpscalerAvailable(int backend) {
+    return RncUpscaler::Get().Available(backend);
+}
+
+void RncUpscaler::Fallback() {
+    if (!Running() || current <= RncUpscale::Auto || current >= RncUpscale::BackendCount) return;
+    failed[current] = true;
+    available[current] = false;
+    RncDisplayPage::UpscalersChanged(); // the VIDEO page lists it no more
+    Say("{} failed while running; falling back to the next upscaler for upscaler={}", backend->Name(),
+        RncUpscale::BackendKeys[std::clamp(handled, 0, RncUpscale::BackendCount - 1)]);
+    // As a switch (to the setting as it is now): the failed backend's context goes, the next candidate starts.
+    Switch();
 }
 
 bool RncUpscaler::SwitchWanted() const {
@@ -1635,6 +1843,7 @@ bool RncUpscaler::RecordUpscale(VideoCore::ImageId target, bool swap_rb) {
     const vk::ImageLayout out_layout = out_image.layout;
     out_image.layout = rcas ? vk::ImageLayout::eGeneral : vk::ImageLayout::eTransferSrcOptimal;
     auto* b = backend;
+    auto* evaluate_failed_flag = &evaluate_failed;
     const vk::Pipeline pipeline = prepare_pipeline, swap = swap_rb ? swap_pipeline : vk::Pipeline{};
     const vk::PipelineLayout layout = prepare_layout;
     const vk::Sampler sampler = nearest;
@@ -1690,7 +1899,8 @@ bool RncUpscaler::RecordUpscale(VideoCore::ImageId target, bool swap_rb) {
             barrier(out.image, S::eAllCommands, A::eTransferRead, S::eComputeShader, A::eShaderWrite, out_layout,
                     vk::ImageLayout::eGeneral)};
         barriers(ready);
-        b->Evaluate(cmd, color_in, depth_in, motion_in, out, f);
+        if (!b->Evaluate(cmd, color_in, depth_in, motion_in, out, f) && b->Broken())
+            evaluate_failed_flag->store(true, std::memory_order_relaxed); // Advance falls back
         if (swap) {
             // The display buffer keeps red and blue the other way round (its target is swizzled).
             const auto rw = barrier(out.image, S::eAllCommands, A::eShaderWrite, S::eComputeShader,
@@ -1963,8 +2173,10 @@ void RncUpscaler::Advance() {
     native_upscaled = taa_scene_bound = sharpen_reads_out = false;
     camera_slots = 0;
     bound_color = bound_mid = false;
-    // The VIDEO page changed the upscaler: between frames, before the next one's passes.
-    if (SwitchWanted()) Switch();
+    // The running backend failed (Evaluate): the next candidate, between frames. Else the VIDEO page
+    // changed the upscaler: between frames, before the next one's passes.
+    if (evaluate_failed.exchange(false, std::memory_order_relaxed)) Fallback();
+    else if (SwitchWanted()) Switch();
 }
 } // namespace Vulkan
 
