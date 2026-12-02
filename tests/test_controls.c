@@ -171,7 +171,7 @@ static void test_build(int b) {
  * at [rbp-0x2c], the turn rates at [rbp-0x24] / [rbp-0x28]), its TurnRates call aimed at a stand-in
  * that stores 10 and 5 degrees a second, the degree constant aimed at the game's value, its branch
  * at the epilogue (which returns the takeover's al). The player options' getter points at
- * `options` (+0x10 user 0). */
+ * image+OPTIONS (+0x10 user 0). */
 enum { TURN_AT=0x1000, UPDATE_AT=0x2000, TAKEOVER_AT=0x2020, RATES_AT=0x2f00, OPTIONS_AT=0x3000,
        OPTIONS=0x3800, CONSTANTS=0x3f00, MOUSE_IMAGE=0x4000 };
 static uint64_t site_length(int index, int b) {
@@ -193,7 +193,6 @@ static void aim_holes(int index, int b, uint64_t at, const uint64_t *targets, in
     }
     assert(n==count);
 }
-static unsigned char *options;
 static void make_mouse_image(int b) {
     if (image) unmap_code(image,map_size);
     size=MOUSE_IMAGE;
@@ -227,7 +226,6 @@ static void make_mouse_image(int b) {
                                         0xc3};
     memcpy(image+RATES_AT,rates,sizeof(rates));
     place_site_at(image,RNC_SITE_PLAYER_OPTIONS,b,OPTIONS_AT,(uint64_t[]){OPTIONS-0x10});
-    options=image+OPTIONS;
     free(original);
     original=malloc(size);
     assert(original);
@@ -308,12 +306,12 @@ static void test_mouse(int b) {
     turn(camera,0.0f);
     assert(get(camera,0x29c)==0.2f);
     put(camera,0x2b4,-10.0f); put(camera,0x2b8,10.0f);
-    options[8]=options[9]=1; /* INVERT CAMERA HORIZONTAL and VERTICAL */
+    image[OPTIONS+8]=image[OPTIONS+9]=1; /* INVERT CAMERA HORIZONTAL and VERTICAL */
     put(camera,0x29c,0.0f); put(camera,0x2a0,0.0f);
     rnc_controls_mouse_move(10.0f,5.0f);
     turn(camera,0.0f);
     assert(near(get(camera,0x29c),10*deg) && near(get(camera,0x2a0),-5*deg));
-    options[8]=options[9]=0;
+    image[OPTIONS+8]=image[OPTIONS+9]=0;
     /* Motion dropped is not turned. */
     rnc_controls_mouse_move(50.0f,50.0f);
     rnc_controls_mouse_drop();
