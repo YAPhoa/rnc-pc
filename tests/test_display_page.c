@@ -13,9 +13,38 @@
 #include "../src/runtime_sites.c"
 #include "site_image.h"
 #include <assert.h>
+#include <stdint.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
-void *runtime_low_alloc(size_t size) { return calloc(1,size); }
+/* Zeroed memory below 1 TiB, as the runtime's: malloc's can be above it (a PIE's heap, Windows). */
+void *runtime_low_alloc(size_t size) {
+    for (uintptr_t at=0x40000000;at<(1ull<<40);at+=0x10000000) {
+#ifdef _WIN32
+        void *p=VirtualAlloc((void *)at,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+        if (p) return p;
+#else
+        void *p=mmap((void *)at,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+        if (p==MAP_FAILED) return NULL;
+        if ((uintptr_t)p+size<=(1ull<<40)) return p;
+        munmap(p,size); /* the hint was taken: try the next */
+#endif
+    }
+    return NULL;
+}
+
+static void low_free(void *p, size_t size) {
+#ifdef _WIN32
+    (void)size;
+    if (p) VirtualFree(p,0,MEM_RELEASE);
+#else
+    if (p) munmap(p,size);
+#endif
+}
 
 /* The page model's side: nine rows, choices saved when they change; ids from 211 are on GRAPHICS. */
 static int chosen_id=-1, chosen_index=-1, pending;
@@ -208,7 +237,7 @@ static void test_build(int b) {
     }
     call(slot,"hud:rncPromptSet",NULL,0); /* a screen's method: the game's */
     assert(retval_calls==0 && original_calls==9);
-    free(text);
+    low_free(text,TEXT_SIZE);
     text=NULL;
     free(image);
 }

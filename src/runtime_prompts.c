@@ -107,6 +107,7 @@ static int set_of(int key, const unsigned char *p) {
 /* out[i]: 1 when page i of [p, p+size) is resident, so reading it commits nothing new. */
 static void resident_pages(const unsigned char *p, size_t size, unsigned char *out, size_t pages, size_t page) {
 #ifdef _WIN32
+    (void)size;
     PSAPI_WORKING_SET_EX_INFORMATION info[CHUNK/4096+2];
     for (size_t i=0;i<pages;++i) info[i].VirtualAddress=(void *)(p+i*page);
     if (!K32QueryWorkingSetEx(GetCurrentProcess(),info,(DWORD)(pages*sizeof(*info)))) { memset(out,0,pages); return; }
