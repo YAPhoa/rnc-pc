@@ -116,19 +116,14 @@ static void entry(int n, const char *name, int32_t w, int32_t h) {
     memcpy(table+n*0x298+0x360,&w,4);
     memcpy(table+n*0x298+0x364,&h,4);
 }
+#ifdef RUN_STUBS
 /* The width the game's code goes on with for entry n (the stub is run where it can be). */
 static float width_of(int n) {
-#ifdef RUN_STUBS
     float (*f)(void *, uint64_t);
     void *code=slot_image+slot_entry;
     memcpy(&f,&code,sizeof(code));
     return f(table,(uint64_t)n*0x298);
-#else
-    (void)n;
-    return 0.0f;
-#endif
 }
-#ifdef RUN_STUBS
 #define WIDTHS(a,start,startx) assert(width_of(ENTRY_A)==(a) && width_of(ENTRY_START)==(start) && width_of(ENTRY_STARTX)==(startx))
 #else
 #define WIDTHS(a,start,startx) ((void)0)

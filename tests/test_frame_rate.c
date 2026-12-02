@@ -322,6 +322,7 @@ static unsigned aim_calls_to(const unsigned char *image, uint64_t size, int inde
     }
     return n;
 }
+#ifdef RUN_STUBS /* the game's calls the stubs make, and the thunks to them */
 static struct { int sets, lookups80, lookups58; void *ctrl; uint32_t hash; float value; } aim_calls;
 static void *aim_angle, *aim_actor, *aim_type;
 static void fake_set(void *ctrl, uint32_t hash, float value) {
@@ -342,6 +343,7 @@ static void put_thunk(unsigned char *at, void *function) {
     const uint64_t f=(uint64_t)(uintptr_t)function;
     at[0]=0x48; at[1]=0xb8; memcpy(at+2,&f,8); at[10]=0xff; at[11]=0xe0;
 }
+#endif
 static void test_aim_race(int b) {
     const uint64_t end=(site_image_size(b)+0xfff)&~(uint64_t)0xfff, size=end+0x1000, stub_size=4096;
     const uint64_t set=end+0x100, look80=end+0x200, look58=end+0x300, handle=end+0x400, name=end+0x500,
