@@ -128,6 +128,10 @@ jobs:
         id: package
         run: |
           python3 tools/package.py --zip
+          # The upscalers are optional for package.py; a release without them is a broken download.
+          for part in fsr4/rnc_fsr4.so fsr4/fsr4_model_v07_i8_quality_initializers.bin amd_fsr/libffx_vk_linux.so; do
+            [[ -f dist/$part ]] || { echo "::error::The release lacks $part"; exit 1; }
+          done
           python3 tools/package.py --zip --debug --out dist-debug
           echo "RELEASE=$(cat dist/release.txt)" >> "$GITHUB_ENV"
           echo "release=$(cat dist/release.txt)" >> "$GITHUB_OUTPUT"
