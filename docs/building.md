@@ -23,10 +23,8 @@ packaging, and [Git for Windows](https://git-scm.com) for Git Bash.
 ## 2. Source
 
 ```bash
-git clone --recurse-submodules <repository URL> rnc-pc
+git clone --recurse-submodules https://github.com/YAPhoa/rnc-pc.git rnc-pc
 ```
-
-The repository is not published yet.
 
 imgui, magic_enum, miniz, xbyak and LibAtrac9 are submodules; `build.sh` fetches them if the clone
 was made without `--recurse-submodules`.
@@ -67,7 +65,12 @@ building Vulkan-Headers, VMA and SDL3, which 24.04 lacks or ships too old. Then:
 CC=clang-18 CXX=clang++-18 bash build.sh --test
 ```
 
-Optional upscaler parts, none of them needed to build or play:
+Optional upscaler parts, none of them needed to build or play (a release has them all: CI
+fetches them and fails a release that lacks one):
+- `upscaler=fsr3`: Linux builds the library (`third_party/fidelityfx`); Windows uses AMD's signed
+  `amd_fidelityfx_vk.dll` (FidelityFX SDK v1.1.4) from `python tools/fetch_fsr3_dll.py`.
+- `upscaler=fsr4`: the add-on (`gpu/fsr4_addon`) builds into `out/fsr4/` on both systems; its model
+  files come from `python3 tools/fetch_fsr4_models.py` (pinned, SHA-256 checked).
 - `upscaler=amdfsr4`: ffx-vk-linux (`third_party/ffx-vk-linux`) builds into `out/gpu/amd_fsr/` when
   libdrm with libdrm_amdgpu, OpenSSL, SPIRV-Tools, SPIRV-Headers and `vk.xml` are found (Fedora:
   `libdrm-devel spirv-headers-devel`).
@@ -149,16 +152,16 @@ then sends the `diagnose` folder. The debug README.txt tells them so.
 
 Every push and pull request runs `.github/workflows/build.yml` on `windows-latest`: build, both test
 suites, then both packages (the game's with the pinned embeddable Python). The `linux` and `linux-smoke` jobs do
-the same for Linux on `ubuntu-24.04`; their tarballs are artifacts and are not published yet. The release, debug and symbols zips
+the same for Linux on `ubuntu-24.04`. The release, debug and symbols archives
 are the run's artifacts (Actions tab, kept 90 days). Pushing an annotated tag `v*` also publishes
-the release zip as a GitHub release, named after the tag:
+the Windows zip and the Linux tarball as a GitHub release, named after the tag:
 
 ```bash
-git tag -a v0.1.0 -m "v0.1.0"
+git tag -a v1.0.2 -m "v1.0.2"
 ```
 
 ```bash
-git push origin v0.1.0
+git push origin v1.0.2
 ```
 
 The archives' names end in the system and architecture (`-windows-x64.zip`, `-linux-x64.tar.gz`).

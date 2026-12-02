@@ -162,13 +162,7 @@ if (RNC_BUILD_FSR3)
 endif()
 # rnc: the optional FSR 4 add-on (fsr4_addon, MIT FSR-Vulkan in third_party/fsr-vulkan-fsr4),
 # loaded from fsr4/ next to the executable with its model files (tools/fetch_fsr4_models.py).
-# Windows: untested with MinGW, so off there until a Windows build checks it.
-if (WIN32)
-    set(RNC_BUILD_FSR4_DEFAULT OFF)
-else()
-    set(RNC_BUILD_FSR4_DEFAULT ON)
-endif()
-option(RNC_BUILD_FSR4 "Build the FSR 4 add-on (rnc_fsr4)" ${RNC_BUILD_FSR4_DEFAULT})
+option(RNC_BUILD_FSR4 "Build the FSR 4 add-on (rnc_fsr4)" ON)
 if (RNC_BUILD_FSR4)
     add_subdirectory(fsr4_addon fsr4_addon EXCLUDE_FROM_ALL)
     set_target_properties(rnc_fsr4 PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/fsr4

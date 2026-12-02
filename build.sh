@@ -24,7 +24,9 @@ targets=(rnc-pc rnc-pc-setup)
 lib_targets=() libs=()
 # The FSR 4 add-on (gpu/fsr4_addon) goes to out/fsr4/; its model files come from
 # tools/fetch_fsr4_models.py (not fetched here: no network in a build).
-if [[ -z $exe ]]; then lib_targets=(amd_fidelityfx_vk rnc_fsr4) libs=(libamd_fidelityfx_vk.so fsr4/rnc_fsr4.so); fi
+# Windows' FSR 3.1 is AMD's signed DLL (tools/fetch_fsr3_dll.py), not built here.
+if [[ -z $exe ]]; then lib_targets=(amd_fidelityfx_vk rnc_fsr4) libs=(libamd_fidelityfx_vk.so fsr4/rnc_fsr4.so)
+else lib_targets=(rnc_fsr4) libs=(fsr4/rnc_fsr4.dll); fi
 cc=${CC:-clang} cxx=${CXX:-clang++}
 for tool in "$cc" "$cxx" cmake ninja pkg-config; do
     command -v "$tool" >/dev/null || { echo "Need $tool (docs/building.md)." >&2; exit 1; }
@@ -59,7 +61,7 @@ else:
     sys.exit(1)
 PY
 fi
-if [[ -f out/fsr4/rnc_fsr4.so ]]; then cp third_party/fsr-vulkan-fsr4/LICENSE.txt out/fsr4/LICENSE-FSR-Vulkan.txt; fi
+if [[ -f out/fsr4/rnc_fsr4.so || -f out/fsr4/rnc_fsr4.dll ]]; then cp third_party/fsr-vulkan-fsr4/LICENSE.txt out/fsr4/LICENSE-FSR-Vulkan.txt; fi
 if [[ -f out/amd_fsr/libffx_vk_linux.so ]]; then cp third_party/ffx-vk-linux/LICENSE out/amd_fsr/LICENSE-ffx-vk-linux.txt; fi
 # The DLSS bridge (gpu/dlss_bridge, MIT) only when DLSS_SDK_ROOT names the NVIDIA DLSS SDK: it goes
 # next to rnc-pc with NVIDIA's runtime from the SDK, in out/ only (never in the repository).

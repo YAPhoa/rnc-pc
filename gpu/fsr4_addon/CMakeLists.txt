@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 the rnc-pc contributors
 # SPDX-License-Identifier: MIT
 #
-# rnc: ported from shadPS4-Bloodborne-DLSS-FSR fsr4_addon. Built by gpu/CMakeLists.txt on Linux
+# rnc: ported from shadPS4-Bloodborne-DLSS-FSR fsr4_addon. Built by gpu/CMakeLists.txt
 # (RNC_BUILD_FSR4, into out/fsr4/) from third_party/fsr-vulkan-fsr4 (FireBurn's FSR-Vulkan, MIT,
 # commit 69fecd7c), or on its own:
 #   cmake -S gpu/fsr4_addon -B build-fsr4 [-DFSR_VULKAN_ROOT=<FSR-Vulkan tree>]
@@ -52,6 +52,10 @@ target_link_libraries(rnc_fsr4 PRIVATE "${VULKAN_LIBRARY}")
 set_target_properties(rnc_fsr4 PROPERTIES PREFIX "") # rnc_fsr4.dll / rnc_fsr4.so
 target_compile_definitions(rnc_fsr4 PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
                            _CRT_SECURE_NO_WARNINGS)
+if (MINGW)
+    # Its C++ runtime inside: the DLL needs nothing from MSYS2 next to it in fsr4/.
+    target_link_options(rnc_fsr4 PRIVATE -static)
+endif()
 if (NOT WIN32)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/exports.map" "{ global: RncFsr4GetApi; local: *; };")
     set_target_properties(rnc_fsr4 PROPERTIES C_VISIBILITY_PRESET hidden

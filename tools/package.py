@@ -183,12 +183,12 @@ def pe_imports(path):
     return names
 
 
-def dll_closure(exe, bin_dir):
-    """The DLLs `exe` needs from MSYS2, and theirs. What Windows has (System32, API sets) stays
+def dll_closure(exes, bin_dir):
+    """The DLLs `exes` need from MSYS2, and theirs. What Windows has (System32, API sets) stays
     Windows': vulkan-1.dll is the driver's, as when run.py starts the game, also on a build machine
     without a GPU driver (CI), where System32 has none."""
     system = Path(os.environ.get('SYSTEMROOT', r'C:\Windows')) / 'System32'
-    queue, seen, found, missing = list(pe_imports(exe)), set(), [], []
+    queue, seen, found, missing = [name for exe in exes for name in pe_imports(exe)], set(), [], []
     while queue:
         name = queue.pop(0)
         key = name.lower()
@@ -362,7 +362,9 @@ def main():
                 ship(bat, f'diagnose/{bat.name}')
             else:
                 (out / 'diagnose' / bat.name).unlink(missing_ok=True)
-        dlls = dll_closure(PORT / 'out' / EXES[0], bin_dir)
+        # The FSR 4 add-on (loaded at run time) too: what it needs must be beside the exe.
+        dlls = dll_closure([PORT / 'out' / EXES[0]] + [lib for lib in [PORT / 'out' / 'fsr4' / 'rnc_fsr4.dll']
+                                                       if lib.is_file()], bin_dir)
         wanted = {dll.name.lower() for dll in dlls}
         for old in out.glob('*.dll'):
             # DLSS (README "Adding DLSS") is added by hand and never shipped (not in `shipped`).
