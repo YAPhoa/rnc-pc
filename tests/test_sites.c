@@ -7,7 +7,11 @@
 #include "../src/runtime_sites.c"
 #include "site_image.h"
 #include <assert.h>
+#include <errno.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 static void test_build_choice(void) {
     int exact=-1;
@@ -103,8 +107,13 @@ static void test_search(void) {
 }
 
 static void test_identify(void) {
+#ifdef _WIN32
+    char dir[]="out/rnc-sites-scratch"; /* no mkdtemp: a fixed folder, emptied below */
+    assert(!_mkdir(dir) || errno==EEXIST);
+#else
     char dir[]="/tmp/rnc-sites-XXXXXX";
     assert(mkdtemp(dir));
+#endif
     char path[256], image[256];
     snprintf(path,sizeof(path),"%s/analysis.json",dir);
     snprintf(image,sizeof(image),"%s/boot-linked.bin",dir);

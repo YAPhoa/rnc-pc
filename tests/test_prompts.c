@@ -18,6 +18,35 @@
 #if defined(__x86_64__) && !defined(_WIN32)
 #define RUN_STUBS 1 /* the stub is run here (SysV x86-64) */
 #endif
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
+
+/* Fresh zeroed pages (executable on request), and whether none of [p, p+size) is resident yet. */
+static unsigned char *map_pages(size_t size, int exec) {
+#ifdef _WIN32
+    return VirtualAlloc(NULL,size,MEM_RESERVE|MEM_COMMIT,exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+#else
+    void *p=mmap(NULL,size,PROT_READ|PROT_WRITE|(exec ? PROT_EXEC : 0),MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    return p==MAP_FAILED ? NULL : p;
+#endif
+}
+static void unmap_pages(unsigned char *p, size_t size) {
+#ifdef _WIN32
+    (void)size;
+    VirtualFree(p,0,MEM_RELEASE);
+#else
+    munmap(p,size);
+#endif
+}
+static int untouched(const unsigned char *p, size_t size) {
+    unsigned char resident[CHUNK/4096];
+    for (size_t at=0;at<size;at+=CHUNK) { /* a chunk at a time, as the scan asks */
+        resident_pages(p+at,CHUNK,resident,CHUNK/4096,4096);
+        for (size_t i=0;i<CHUNK/4096;++i) if (resident[i]) return 0;
+    }
+    return 1;
+}
 
 /* Guest memory: a touched range at GUEST and a mapped one never touched at IDLE. */
 #define GUEST UINT64_C(0x2000000000)
@@ -68,10 +97,10 @@ static void make_slot_image(int b) {
     Pattern p;
     const RncSiteAt *v=&sites[RNC_SITE_ICON_WIDTH].at[b];
     assert(v->pattern && parse(v->pattern,&p));
-    if (slot_image) munmap(slot_image,slot_size+2*4096);
+    if (slot_image) unmap_pages(slot_image,slot_size+2*4096);
     slot_size=(v->at+p.length+sizeof(width_epilogue)+4095)&~(uint64_t)4095;
-    slot_image=mmap(NULL,slot_size+2*4096,PROT_READ|PROT_WRITE|PROT_EXEC,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    assert(slot_image!=MAP_FAILED);
+    slot_image=map_pages(slot_size+2*4096,1);
+    assert(slot_image);
     place_site(slot_image,RNC_SITE_ICON_WIDTH,b,NULL);
     slot_entry=v->at-sizeof(width_prologue);
     memcpy(slot_image+slot_entry,width_prologue,sizeof(width_prologue));
@@ -164,9 +193,9 @@ int main(void) {
             FILE *f=fopen(path,"wb"); assert(f); assert(fwrite(g,1,size_of(key),f)==size_of(key)); assert(!fclose(f));
         }
     }
-    memory=mmap(NULL,MEMORY,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    idle=mmap(NULL,MEMORY,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    assert(memory!=MAP_FAILED && idle!=MAP_FAILED);
+    memory=map_pages(MEMORY,0);
+    idle=map_pages(MEMORY,0);
+    assert(memory && idle);
     for (size_t i=0;i<MEMORY;++i) memory[i]=(unsigned char)(i*7u);
     for (int key=0;key<KEYS;++key) memcpy(memory+place(key),sets[BUTTON_ICONS_PS4][key],size_of(key));
     const size_t unaligned=0x80040; /* a copy off the 256-byte texture alignment: not a texture */
@@ -193,9 +222,7 @@ int main(void) {
     assert(invalidations==KEYS-5); /* the d-pad already held the xbox bytes */
     assert(!memcmp(memory+unaligned,sets[BUTTON_ICONS_PS4][15],size_of(15)));
     /* The scan read no page of the range never touched. */
-    unsigned char resident[MEMORY/4096];
-    assert(!mincore(idle,MEMORY,resident));
-    for (size_t i=0;i<MEMORY/(size_t)sysconf(_SC_PAGESIZE);++i) assert(!(resident[i]&1));
+    assert(untouched(idle,MEMORY));
 
     /* The game reused key 16's memory: that copy is left alone, the others switch. */
     memset(memory+place(16),0x5a,size_of(16));

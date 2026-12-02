@@ -61,6 +61,7 @@ def in_slot(data, rows, slot, height, scale=8):
 
 
 class SlotWidthTests(unittest.TestCase):
+    @unittest.skipUnless(np is not None, 'needs numpy and Pillow (encode_prompts imports them)')
     def test_runner_agrees(self):
         source = (ROOT / 'src' / 'runtime_prompts.c').read_text(encoding='utf-8')
         m = re.search(r'slot_width\[BUTTON_ICONS_SETS\]=\{(\d+),(\d+),(\d+)\}', source)
