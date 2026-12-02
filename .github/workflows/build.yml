@@ -119,6 +119,11 @@ jobs:
       - name: Python tests
         run: cd tests && python3 -m unittest discover -p "test_*.py"
 
+      # The FSR 4 add-on's models (upscaler=fsr4): pinned and SHA-256 checked; without them
+      # package.py leaves fsr4/ out of the release.
+      - name: FSR 4 models
+        run: python3 tools/fetch_fsr4_models.py
+
       - name: Package
         id: package
         run: |
