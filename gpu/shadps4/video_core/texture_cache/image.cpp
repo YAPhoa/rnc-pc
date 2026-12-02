@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "rnc_toggles.h"
+#include <array>
 #include <ranges>
+#include <utility>
 #include "common/assert.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -165,18 +167,53 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
     };
     auto image_format_properties =
         instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
-    // rnc: storage usage is speculative (see ImageUsageFlags). Drivers that refuse it for a
-    // format (AMD's Windows driver for BC6H) get the image without it: creating the unsupported
-    // combination anyway loses the device a few frames later.
-    if (image_format_properties.result == vk::Result::eErrorFormatNotSupported &&
-        (usage_flags & vk::ImageUsageFlagBits::eStorage)) {
-        format_info.usage = usage_flags & ~vk::ImageUsageFlagBits::eStorage;
-        image_format_properties = instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+    // rnc: storage usage and the view-compatibility flags are speculative (see ImageUsageFlags).
+    // A driver may refuse them for a format and image type: AMD's Windows driver refuses storage
+    // for BC6H, RADV refuses BlockTexelViewCompatible with ExtendedUsage on 3D images of 128-bit
+    // block formats (BC2/3/5/6H/7). Creating the unsupported combination anyway is undefined (it
+    // lost the device a few frames later on AMD's Windows driver), so drop what the driver
+    // refuses, least used first, as its image format query decides. Storage on a compressed
+    // format is only reachable through block texel views, so it goes with them.
+    if (image_format_properties.result == vk::Result::eErrorFormatNotSupported) {
+        using CF = vk::ImageCreateFlagBits;
+        constexpr vk::ImageUsageFlags storage = vk::ImageUsageFlagBits::eStorage;
+        constexpr vk::ImageCreateFlags block_view = CF::eBlockTexelViewCompatible;
+        constexpr vk::ImageCreateFlags views_of_3d =
+            CF::e2DArrayCompatible | CF::e2DViewCompatibleEXT;
+        const std::array<std::pair<vk::ImageCreateFlags, vk::ImageUsageFlags>, 3> drops{{
+            {{}, storage},
+            {block_view, storage},
+            {block_view | views_of_3d, storage},
+        }};
+        const auto orig_flags = flags;
+        const auto orig_usage = usage_flags;
+        for (const auto& [drop_flags, drop_usage] : drops) {
+            const auto try_flags = orig_flags & ~drop_flags;
+            const auto try_usage = orig_usage & ~drop_usage;
+            if (try_flags == format_info.flags && try_usage == format_info.usage) {
+                continue; // Nothing new to drop for this image.
+            }
+            format_info.flags = try_flags;
+            format_info.usage = try_usage;
+            image_format_properties =
+                instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+            if (image_format_properties.result == vk::Result::eSuccess) {
+                break;
+            }
+        }
         if (image_format_properties.result == vk::Result::eSuccess) {
+            if (flags != format_info.flags) {
+                LOG_INFO(Render_Vulkan,
+                         "image format {} type {}: driver refuses flags {}, created without them",
+                         vk::to_string(supported_format), vk::to_string(format_info.type),
+                         vk::to_string(flags & ~format_info.flags));
+            }
+            flags = format_info.flags;
             usage_flags = format_info.usage;
             format_features = FormatFeatureFlags(usage_flags);
         } else {
-            format_info.usage = usage_flags;
+            format_info.flags = orig_flags;
+            format_info.usage = orig_usage;
         }
     }
     if (image_format_properties.result == vk::Result::eErrorFormatNotSupported) {
