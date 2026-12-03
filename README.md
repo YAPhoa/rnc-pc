@@ -83,12 +83,17 @@ files over the base dump just like a PS4, and you can still switch back to 1.00.
 
 ### Tested on
 
-So far only tested on one Linux desktop with an NVIDIA RTX GPU. That's well above what the game
-needs: it was made for a PS4, so any reasonably recent AVX CPU and Vulkan 1.3 GPU should run it
-fine.
+So far tested on two Linux desktops. That's well above what the game needs: it was made for a PS4,
+so any reasonably recent AVX CPU and Vulkan 1.3 GPU should run it fine.
 
-The Windows build, AMD and Intel GPUs, lower-end machines, and the Steam Deck haven't been tried
-yet. If you test on one, please report how it goes in an issue.
+- **NVIDIA RTX GPU:** the main test machine.
+- **AMD Radeon RX 9070 XT** (RDNA4, Mesa RADV 26.3, CachyOS, 4K display): **partially tested**,
+  game version 1.00 only. Veldin plays at 30 and 60 FPS with FSR 3.1, FSR 4 and AMD FSR 4.1
+  (including switching upscalers in-game). Other planets' shaders build without errors, but only
+  Veldin has been played.
+
+The Windows build, Intel GPUs, other AMD GPUs, lower-end machines, and the Steam Deck haven't been
+tried yet. If you test on one, please report how it goes in an issue.
 
 ## Install and play
 
@@ -252,7 +257,7 @@ experimental, off by default, and switches immediately from **VIDEO OPTIONS** in
 | --- | --- |
 | `fsr3` | AMD FSR 3.1 (bundled): works on any GPU. |
 | `fsr4` | FSR 4 (`fsr4/` in the release). Needs int8, fp16, and integer dot product shader support. |
-| `amdfsr4` | AMD FSR 4.1 via AMD's runtime (`amd_fsr/` in the release). AMD GPUs AMD's runtime offers FSR 4 on (RX 9000 with its FP8 network, RX 7000, RX 6000); checked with a test upscale at start. |
+| `amdfsr4` | AMD FSR 4.1 via AMD's runtime (`amd_fsr/` in the release). AMD GPUs AMD's runtime offers FSR 4 on (RX 9000 with its FP8 network, RX 7000, RX 6000); checked with a test upscale at start. Tested on an RX 9070 XT only. |
 | `dlss` | NVIDIA DLSS, or DLAA at native resolution (NVIDIA RTX). Not bundled: see [Adding DLSS](#adding-dlss). |
 | `auto` | Uses DLSS if available, otherwise FSR 4, otherwise FSR 3.1. |
 
