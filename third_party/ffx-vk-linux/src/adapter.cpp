@@ -94,6 +94,13 @@ void identifyDriverAdapter(VkPhysicalDevice physical, PFN_vkGetPhysicalDevicePro
                     selected.revision = 0x10;
                     if (std::getenv("FFXVK_DEBUG")) std::fprintf(stderr, "ffx-vk-linux: FSR 4 Lite: family %x revision %x reported\n", selected.family, selected.revision);
                 }
+                // rnc: FSR 4's INT8 network asked for (ffxvkFsr4Int8) on a GPU whose own is the FP8 one (GFX12, family
+                // 152, and later): AMD's DLLs offer no FSR 4 there without VK_EXT_shader_float8 (hidden then,
+                // vk_thunks.cpp), so they are told RDNA 3's family (GC 11.0.0, Navi 31), whose network is the INT8 one.
+                if (model() == 0 && int8ModelWanted() && selected.family >= 152) {
+                    selected.family = 145;   // AMDGPU_FAMILY_GC_11_0_0
+                    selected.revision = 0x01;
+                }
                 if (std::getenv("FFXVK_DEBUG")) std::fprintf(stderr, "ffx-vk-linux: DRM adapter %s family %x revision %x\n", path, selected.family, selected.revision);
             }
             amdgpu_device_deinitialize(device);

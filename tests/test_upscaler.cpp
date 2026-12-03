@@ -30,6 +30,7 @@ int main() {
     assert(Choose(Auto, all) == Dlss && Choose(Auto, {true, true, false, false}) == Fsr4 && Choose(Auto, fsr3) == Fsr3);
     assert(Choose(Auto, {true, false, true, false}) == Fsr3); // AMD FSR 4.1 only when asked for
     assert(Choose(AmdFsr4, all) == AmdFsr4 && Choose(AmdFsr4, fsr3) == Fsr3);
+    assert(Choose(AmdFsr4, {true, true, false, false}) == Fsr4); // the FSR 4 add-on before FSR 3.1
     assert(Choose(Dlss, fsr3) == Fsr3 && Choose(Fsr4, fsr3) == Fsr3 && Choose(Fsr3, none) == Off);
     assert(Choose(Off, all) == Off && Choose(Dlss, none) == Off);
     for (int requested = 0; requested < BackendCount; ++requested) {

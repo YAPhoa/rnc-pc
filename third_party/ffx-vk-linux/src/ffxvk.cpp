@@ -158,6 +158,13 @@ struct Swaps {
 struct Upscaler { int major = 0; VkPhysicalDevice device = VK_NULL_HANDLE; int model = 0; uint64_t version = 0; };
 std::mutex upscalerMutex;
 std::vector<std::pair<ffxContext, Upscaler>> upscalers;   // the live contexts
+// rnc: contexts a dispatch of which failed (ffxvk::callFailed): their dispatches fail at once from then on, as the
+// DLL would try to make what it could not make again and record the rest without it (upscalerMutex)
+std::vector<ffxContext> failedContexts;
+bool failedContext(ffxContext* context) {
+    std::lock_guard<std::mutex> lock(upscalerMutex);
+    return context && std::find(failedContexts.begin(), failedContexts.end(), *context) != failedContexts.end();
+}
 
 // the second instance's version as the SDK lists it (the driver's own bit 31 aside)
 bool isSecond(uint64_t id) {
@@ -285,6 +292,9 @@ int ffxvkLoad(const char* directory) {
 
 const char* ffxvkError(void) { return error.c_str(); }
 
+// rnc: (ffx_vk_linux.h)
+void ffxvkFsr4Int8(int on) { ffxvk::setInt8Model(on != 0); }
+
 int ffxvkFsr4Model(const char* model) {
     std::lock_guard<std::mutex> lock(loadMutex);
     const int m = modelNamed(model);
@@ -323,6 +333,7 @@ ffxReturnCode_t ffxCreateContext(ffxContext* context, ffxCreateContextDescHeader
         }
     }
     ffxReturnCode_t result;
+    ffxvk::clearCallFailure();   // rnc
     {
         Swaps s;
         s.chain(desc);
@@ -330,6 +341,14 @@ ffxReturnCode_t ffxCreateContext(ffxContext* context, ffxCreateContextDescHeader
     }
     if (theirs) theirs->versionId = theirVersion;
     else if (ours.header.type) desc->pNext = ours.header.pNext;
+    // rnc: a shader or pipeline of the context's that could not be made: no context (see ffxvk::callFailed)
+    if (!ffxvk::callFailed().empty()) {
+        error = "context creation: " + ffxvk::callFailed();
+        if (result == FFX_API_RETURN_OK && context && *context) entries.destroyContext(context, bridgeAlloc(memCb));
+        if (context) *context = nullptr;
+        ffxvk::clearCallFailure();
+        return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+    }
     if (result == FFX_API_RETURN_OK && context && (upscaler.major || upscaler.model)) {
         std::lock_guard<std::mutex> lock(upscalerMutex);
         upscalers.push_back({*context, upscaler});
@@ -344,6 +363,7 @@ ffxReturnCode_t ffxDestroyContext(ffxContext* context, const ffxAllocationCallba
     if (context) {
         std::lock_guard<std::mutex> lock(upscalerMutex);
         for (auto it = upscalers.begin(); it != upscalers.end(); ++it) if (it->first == *context) { upscalers.erase(it); break; }
+        std::erase(failedContexts, *context);   // rnc
     }
     return entries.destroyContext(context, bridgeAlloc(memCb));
 }
@@ -401,9 +421,24 @@ ffxReturnCode_t ffxDispatch(ffxContext* context, const ffxDispatchDescHeader* de
     const Upscaler upscaler = upscalerOf(context);
     ModelScope modelScope(upscaler.model);
     UpscalerScope scope(upscaler);   // (images the DLL makes on a first dispatch)
-    Swaps s;
-    s.chain(const_cast<ffxDispatchDescHeader*>(desc));
-    return entries.dispatch(context, desc);
+    // rnc: a dispatch during which a shader or pipeline could not be made (FSR 4 makes its model on the first one) fails,
+    // its commands from then on left out, and so do the context's later ones: the program can fall back
+    if (failedContext(context)) return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+    ffxvk::clearCallFailure();
+    ffxReturnCode_t result;
+    {
+        Swaps s;
+        s.chain(const_cast<ffxDispatchDescHeader*>(desc));
+        result = entries.dispatch(context, desc);
+    }
+    if (ffxvk::callFailed().empty()) return result;
+    error = "dispatch: " + ffxvk::callFailed();
+    ffxvk::clearCallFailure();
+    if (context) {
+        std::lock_guard<std::mutex> lock(upscalerMutex);
+        failedContexts.push_back(*context);
+    }
+    return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
 }
 
 } // extern "C"

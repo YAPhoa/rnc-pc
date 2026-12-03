@@ -46,7 +46,8 @@ struct Available {
     bool fsr3 = false, fsr4 = false, amd_fsr4 = false, dlss = false;
 };
 /// The backend that runs for a setting: the one asked for when available, else FSR 3.1 (the
-/// baseline, on every GPU), else Off. Auto never picks AMD FSR 4.1.
+/// baseline, on every GPU), else Off; AMD FSR 4.1 falls back to the FSR 4 add-on first. Auto never
+/// picks AMD FSR 4.1.
 inline int Choose(int requested, const Available& a) {
     switch (requested) {
     case Auto:
@@ -54,7 +55,7 @@ inline int Choose(int requested, const Available& a) {
     case Fsr4:
         return a.fsr4 ? Fsr4 : a.fsr3 ? Fsr3 : Off;
     case AmdFsr4:
-        return a.amd_fsr4 ? AmdFsr4 : a.fsr3 ? Fsr3 : Off;
+        return a.amd_fsr4 ? AmdFsr4 : a.fsr4 ? Fsr4 : a.fsr3 ? Fsr3 : Off;
     case Dlss:
         return a.dlss ? Dlss : a.fsr3 ? Fsr3 : Off;
     case Fsr3:
@@ -75,7 +76,7 @@ inline CandidateList Candidates(int requested) {
     switch (requested) {
     case Auto: return {{Dlss, Fsr4, Fsr3}, 3};
     case Fsr4: return {{Fsr4, Fsr3, Off}, 2};
-    case AmdFsr4: return {{AmdFsr4, Fsr3, Off}, 2};
+    case AmdFsr4: return {{AmdFsr4, Fsr4, Fsr3}, 3};
     case Dlss: return {{Dlss, Fsr3, Off}, 2};
     case Fsr3: return {{Fsr3, Off, Off}, 1};
     default: return {{Off, Off, Off}, 0};

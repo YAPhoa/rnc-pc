@@ -25,6 +25,9 @@ extern "C" {
 // 0 done (or already), else nonzero - ffxvkError says why
 __attribute__((visibility("default"))) int ffxvkLoad(const char* directory);
 __attribute__((visibility("default"))) const char* ffxvkError(void);
+// rnc: ffxCreateContext and ffxDispatch also fail (FFX_API_RETURN_ERROR_RUNTIME_ERROR) when a shader or compute pipeline
+// of AMD's could not be made during the call (FSR 4 makes its model on the first dispatch): the commands the DLL records
+// after that are left out, the context's later dispatches fail at once, and ffxvkError says what failed.
 
 // FSR 4's model for the contexts made from now on: "lite" FSR 4 Lite (AMD's smaller network, the one it gives its
 // integrated GPUs: faster, its own picture), NULL or anything else the GPU's own. Contexts keep the model they were made
@@ -34,6 +37,12 @@ __attribute__((visibility("default"))) const char* ffxvkError(void);
 // of amdvkffx64.dll, the second one loaded when first asked for, and that load failed; without it, the SDK's
 // amd_fidelityfx_upscaler_vk.dll holds both models and this cannot fail)
 __attribute__((visibility("default"))) int ffxvkFsr4Model(const char* model);
+
+// rnc: nonzero: the program's device lacks FP8 cooperative matrices (VK_EXT_shader_float8's
+// shaderFloat8CooperativeMatrix). AMD's DLLs take FSR 4's FP8 network when the GPU lists that extension, and offer
+// none on an RX 9000 without it: they are shown the GPU without the extension and, on an RX 9000, RDNA 3's ASIC family,
+// and take the INT8 network (RX 7000's) instead. Before the first context and version query (the DLLs keep the answer).
+__attribute__((visibility("default"))) void ffxvkFsr4Int8(int on);
 
 #ifdef __cplusplus
 }

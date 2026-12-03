@@ -434,6 +434,35 @@ bool Instance::CreateDevice() {
         RncUpscalerWantsFsr4() &&
         feature_chain.get<vk::PhysicalDeviceComputeShaderDerivativesFeaturesKHR>().computeDerivativeGroupLinear &&
         add_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    // rnc: AMD FSR 4.1's FP8 network (the one AMD's DLLs give RX 9000 GPUs) runs FP8 cooperative
+    // matrices: VK_KHR_cooperative_matrix and VK_EXT_shader_float8 (and VK_EXT_cooperative_matrix_maintenance1's
+    // conversions where the headers and the device have it), enabled only when amdfsr4 may be picked.
+    // Without them that backend asks AMD's DLLs for the INT8 network (rnc_upscaler.cpp, FfxBackend).
+    if (RncUpscalerWantsAmdFsr4()) {
+        const auto has = [&](std::string_view name) {
+            return std::find(available_extensions.begin(), available_extensions.end(), name) !=
+                   available_extensions.end();
+        };
+        coop_matrix_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+        float8_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT, &coop_matrix_features};
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &float8_features};
+#ifdef VK_EXT_cooperative_matrix_maintenance1
+        coop_matrix1_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT};
+        coop_matrix_features.pNext = &coop_matrix1_features;
+#endif
+        if (has(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) && has(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME)) {
+            VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFeatures2(physical_device, &query);
+        }
+        float8_cooperative_matrix = coop_matrix_features.cooperativeMatrix && float8_features.shaderFloat8 &&
+                                    float8_features.shaderFloat8CooperativeMatrix &&
+                                    add_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) &&
+                                    add_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+#ifdef VK_EXT_cooperative_matrix_maintenance1
+        coop_matrix1 = float8_cooperative_matrix && coop_matrix1_features.cooperativeMatrixConversions &&
+                       add_extension(VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME);
+#endif
+        LOG_INFO(Render_Vulkan, "- AMD FSR 4.1: FP8 cooperative matrices {}", float8_cooperative_matrix);
+    }
     // rnc: NGX's device extensions, only when the DLSS bridge is installed and may be picked.
     const auto ngx_extensions = RncDlssDeviceExtensions(*instance, physical_device, available_extensions);
     for (const char* extension : ngx_extensions) {
@@ -714,6 +743,25 @@ bool Instance::CreateDevice() {
     }
     if (!shader_clock) {
         device_chain.unlink<vk::PhysicalDeviceShaderClockFeaturesKHR>();
+    }
+
+    // rnc: the FP8 cooperative matrix features (above), chained by hand: older headers lack the
+    // maintenance1 structure.
+    if (float8_cooperative_matrix) {
+        auto& create_info = device_chain.get<vk::DeviceCreateInfo>();
+        coop_matrix_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
+                                const_cast<void*>(create_info.pNext), VK_TRUE, VK_FALSE};
+        float8_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT, &coop_matrix_features,
+                           VK_TRUE, VK_TRUE};
+        create_info.pNext = &float8_features;
+#ifdef VK_EXT_cooperative_matrix_maintenance1
+        if (coop_matrix1) {
+            coop_matrix1_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT,
+                                     coop_matrix_features.pNext};
+            coop_matrix1_features.cooperativeMatrixConversions = VK_TRUE;
+            coop_matrix_features.pNext = &coop_matrix1_features;
+        }
+#endif
     }
 
     // rnc: with NGX's extensions the driver reserves 4 GiB of low address space: kept out of the

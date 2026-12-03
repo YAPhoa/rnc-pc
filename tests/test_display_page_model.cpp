@@ -504,6 +504,35 @@ int main() {
     assert(!v.locked && v.choices.size() == 5 && v.choices[4] == "3440x1440" && v.selected == 4);
     assert(Choose(OutputResolution, Index(v, "1440p")) != -1 && Read(path) == "output_resolution=1440p\n");
 
+    // rnc: AMD FSR 4.1 in the file on a PC where it does not run (its start check failed): not listed,
+    // and the row shows what runs instead, the FSR 4 add-on before FSR 3.1 (RncUpscale::Choose).
+    Write(path, "upscaler=amdfsr4\n");
+    RncSettings::Load();
+    SetBackendCheck([](int backend) { return backend == RncUpscale::Fsr3 || backend == RncUpscale::Fsr4; });
+    Reset();
+    v = Show(Upscaler, nullptr);
+    assert(v.choices.size() == 4 && v.choices[2] == "FSR 3.1" && v.choices[3] == "FSR 4 (add-on)" && v.selected == 3);
+    SetBackendCheck([](int backend) { return backend == RncUpscale::Fsr3; });
+    Reset();
+    v = Show(Upscaler, nullptr);
+    assert(v.choices.size() == 3 && v.choices[v.selected] == "FSR 3.1");
+    // Where it runs it is listed; once it fails while running (UpscalersChanged) the next Show drops it,
+    // and the row shows the fallback. Until then the page's indices keep their meaning.
+    bool amd_runs = true;
+    SetBackendCheck([&](int backend) { return backend == RncUpscale::Fsr3 || (backend == RncUpscale::AmdFsr4 && amd_runs); });
+    Reset();
+    v = Show(Upscaler, nullptr);
+    assert(v.choices.size() == 4 && v.choices[3] == "AMD FSR 4.1" && v.selected == 3);
+    amd_runs = false;
+    UpscalersChanged();
+    assert(Choose(Upscaler, 2) == 1 && Read(path) == "upscaler=fsr3\n"); // the index Show gave: FSR 3.1
+    assert(Choose(Upscaler, 3) == 1 && Read(path) == "upscaler=amdfsr4\n");
+    v = Show(Upscaler, nullptr);
+    assert(v.choices.size() == 3 && v.choices[v.selected] == "FSR 3.1");
+    assert(Choose(Upscaler, 3) == -1); // not listed any more
+    SetBackendCheck([](int backend) { return backend == RncUpscale::Fsr3; });
+    s.upscaler = RncUpscale::Fsr3;
+
     SetEnv("RNC_VIGNETTE", "");
     fs::remove_all(dir);
     std::puts("display page model: ok");

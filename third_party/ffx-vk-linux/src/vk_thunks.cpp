@@ -22,7 +22,52 @@ struct VkThunk {
     PFN_vkVoidFunction* real;
     PFN_vkVoidFunction wrapper;
 };
+// rnc: the first shader or pipeline of the DLL's that failed during this thread's current call into it (empty: none).
+// FSR 4 only asserts when its model cannot be made and goes on with what it lacks (a null pipeline bound, then a null
+// model of its own read): so the DLL is given a placeholder in place of what failed (placeholderModule) and never sees
+// the failure, the generated command wrappers leave out what it records from then on (recordingStopped), and the call
+// fails to the program (ffxvk.cpp).
+thread_local std::string callFailure;
+bool recordingStopped() { return !callFailure.empty(); }
+void fail(std::string why) {
+    if (!callFailure.empty()) return;
+    std::fprintf(stderr, "ffx-vk-linux: %s: the call's further commands are left out\n", why.c_str());
+    callFailure = std::move(why);
+}
 #include "vk_thunks.inc"
+
+// rnc: a compute shader that does nothing, with the entry points `code` has (by name; "main" without), for a module or
+// pipeline the driver must not get: what the DLL gets in its place after a failure (callFailure). Its pipelines are
+// never bound, their commands being left out. Written word by word: no SPIR-V parser (it may be the one that failed).
+VkResult placeholderModule(VkDevice device, const VkAllocationCallbacks* allocator, const uint32_t* code, size_t n,
+                           const char* name, VkShaderModule* out) {
+    std::vector<std::string> names;
+    for (size_t i = 5; code && i < n;) {
+        const uint32_t op = code[i] & 0xffff, count = code[i] >> 16;
+        if (!count || i + count > n) break;
+        if (op == 15 && count >= 4 && code[i + 1] == 5)   // OpEntryPoint GLCompute
+            names.emplace_back(reinterpret_cast<const char*>(code + i + 3), strnlen(reinterpret_cast<const char*>(code + i + 3), (count - 3) * 4));
+        i += count;
+    }
+    if (name) names.assign(1, name);
+    if (names.empty()) names.emplace_back("main");
+    const uint32_t entries = uint32_t(names.size()), bound = 3 + 2 * entries;
+    std::vector<uint32_t> w{0x07230203u, 0x00010000u, 0, bound, 0, (2u << 16) | 17, 1, (3u << 16) | 14, 0, 1};
+    for (uint32_t k = 0; k < entries; ++k) {
+        std::vector<uint32_t> text((names[k].size() + 4) / 4, 0);
+        std::memcpy(text.data(), names[k].data(), names[k].size());
+        w.push_back(uint32_t((3 + text.size()) << 16) | 15);
+        w.push_back(5);
+        w.push_back(3 + 2 * k);
+        w.insert(w.end(), text.begin(), text.end());
+    }
+    for (uint32_t k = 0; k < entries; ++k) w.insert(w.end(), {(6u << 16) | 16, 3 + 2 * k, 17, 1, 1, 1});   // LocalSize 1 1 1
+    w.insert(w.end(), {(2u << 16) | 19, 1, (3u << 16) | 33, 2, 1});                                           // void, void()
+    for (uint32_t k = 0; k < entries; ++k)
+        w.insert(w.end(), {(5u << 16) | 54, 1, 3 + 2 * k, 0, 2, (2u << 16) | 248, 4 + 2 * k, (1u << 16) | 253, (1u << 16) | 56});
+    const VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, w.size() * 4, w.data()};
+    return r_vkCreateShaderModule(device, &info, allocator, out);
+}
 
 const VkThunk* thunkOf(const char* name) {
     for (const VkThunk& t : kThunks)
@@ -195,6 +240,40 @@ __attribute__((ms_abi)) VkResult msCreateComputePipelines(VkDevice device, VkPip
     return r_vkCreateComputePipelines(device, cache, n, copy.data(), allocator, out);
 }
 
+__attribute__((ms_abi)) VkResult rncCreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+        const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* allocator, VkPipeline* out) {
+    // rnc: a pipeline without a module (the driver would read the null one) or one the driver could not make: made of
+    // placeholders (placeholderModule) after a failure, so that the DLL never holds a null pipeline
+    bool missing = false;
+    for (uint32_t i = 0; infos && i < n; ++i) {
+        bool inline_code = false;   // (a module's code chained in its place: maintenance5, module identifiers)
+        for (auto* h = static_cast<const VkBaseInStructure*>(infos[i].stage.pNext); h; h = h->pNext)
+            inline_code |= h->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO ||
+                           h->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_MODULE_IDENTIFIER_CREATE_INFO_EXT;
+        missing |= !infos[i].stage.module && !inline_code;
+    }
+    VkResult result = missing ? VK_ERROR_UNKNOWN : msCreateComputePipelines(device, cache, n, infos, allocator, out);
+    if (result >= 0 || !infos || !out) return result;
+    fail(missing ? std::string("compute pipeline without a shader module") : "vkCreateComputePipelines: VkResult " + std::to_string(int(result)));
+    std::vector<VkComputePipelineCreateInfo> copy(infos, infos + n);
+    std::vector<VkShaderModule> placeholders(n, VK_NULL_HANDLE);
+    result = VK_SUCCESS;
+    for (uint32_t i = 0; i < n && result == VK_SUCCESS; ++i) {
+        result = placeholderModule(device, nullptr, nullptr, 0, infos[i].stage.pName, &placeholders[i]);
+        copy[i].stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT,
+                         placeholders[i], infos[i].stage.pName, nullptr};
+        copy[i].pNext = nullptr;
+        copy[i].flags = 0;
+        copy[i].basePipelineHandle = VK_NULL_HANDLE;
+        copy[i].basePipelineIndex = -1;
+    }
+    for (uint32_t k = 0; k < n; ++k) out[k] = VK_NULL_HANDLE;
+    if (result == VK_SUCCESS) result = r_vkCreateComputePipelines(device, VK_NULL_HANDLE, n, copy.data(), allocator, out);
+    for (VkShaderModule m : placeholders)
+        if (m && r_vkDestroyShaderModule) r_vkDestroyShaderModule(device, m, nullptr);
+    return result;
+}
+
 // ---- On a compute-only queue (FSR run asynchronously) ---------------------------------------------------------------
 // FSR's passes are compute; on a compute-only queue family (FFX records into whatever command buffer the program gives
 // it) the output is the same - the probe's --compute-queue. One barrier per context, on its first use, names graphics
@@ -220,6 +299,7 @@ VkAccessFlags anyQueueAccess(VkAccessFlags a) {
 
 __attribute__((ms_abi)) void msCmdPipelineBarrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkPipelineStageFlags dst, VkDependencyFlags dep,
         uint32_t nm, const VkMemoryBarrier* m, uint32_t nb, const VkBufferMemoryBarrier* b, uint32_t ni, const VkImageMemoryBarrier* im) {
+    if (recordingStopped()) return;   // rnc: (see callFailure)
     if (!((src | dst) & kGraphicsStages)) return r_vkCmdPipelineBarrier(cmd, src, dst, dep, nm, m, nb, b, ni, im);
     std::vector<VkMemoryBarrier> mm(m, m + nm);
     std::vector<VkBufferMemoryBarrier> bb(b, b + nb);
@@ -286,9 +366,17 @@ __attribute__((ms_abi)) VkResult msCreateShaderModule(VkDevice device,
         const VkShaderModuleCreateInfo* info, const VkAllocationCallbacks* allocator, VkShaderModule* out) {
     if (!info || !info->pCode || info->codeSize % sizeof(uint32_t)) return VK_ERROR_INVALID_SHADER_NV;
     auto rewritten = rewriteHalfImageTypes({info->pCode, info->codeSize / sizeof(uint32_t)}, true);
+    // rnc: a module SPIRV-Tools cannot parse goes to the driver as it is (its own compiler judges it); one that would
+    // need the rewrite may then fail there, and the call fails as for any other shader (callFailure)
+    if (rewritten.status == ImageRewriteStatus::Unparsed) {
+        std::fprintf(stderr, "ffx-vk-linux: shader not normalized (SPIRV-Tools cannot parse it: %s): passed on unchanged\n",
+                     rewritten.error.c_str());
+        rewritten = {};
+    }
     if (rewritten.status == ImageRewriteStatus::Invalid) {
         std::fprintf(stderr, "ffx-vk-linux: shader normalization failed: %s\n", rewritten.error.c_str());
-        return VK_ERROR_INVALID_SHADER_NV;
+        fail("shader normalization failed: " + rewritten.error);   // rnc: a placeholder in its place
+        return placeholderModule(device, allocator, info->pCode, info->codeSize / sizeof(uint32_t), nullptr, out);
     }
     VkShaderModuleCreateInfo normalized = *info;
     if (rewritten.status == ImageRewriteStatus::Rewritten) {
@@ -303,6 +391,10 @@ __attribute__((ms_abi)) VkResult msCreateShaderModule(VkDevice device,
         file.write(reinterpret_cast<const char*>(normalized.pCode), normalized.codeSize);
     }
     VkResult result = r_vkCreateShaderModule(device, &normalized, allocator, out);
+    if (result != VK_SUCCESS) {   // rnc: a placeholder in its place
+        fail("vkCreateShaderModule: VkResult " + std::to_string(int(result)));
+        return placeholderModule(device, allocator, info->pCode, info->codeSize / sizeof(uint32_t), nullptr, out);
+    }
     if (result == VK_SUCCESS) noteModule(*out, normalized.pCode, normalized.codeSize / sizeof(uint32_t));
     return result;
 }
@@ -326,15 +418,57 @@ __attribute__((ms_abi)) int32_t msUpdateProvider(VkDevice, void* data, uint32_t 
     return result;
 }
 
+// rnc: the INT8 network asked for (setInt8Model): AMD's DLLs take FSR 4's FP8 network when the GPU lists
+// VK_EXT_shader_float8 (as AMD's driver does), whatever the program's device enabled, so they are shown a GPU without
+// it: the extension left out of the list and its features off.
+void logChain(const char* what, const void* p);
+__attribute__((ms_abi)) VkResult rncDeviceExtensions(VkPhysicalDevice d, const char* layer, uint32_t* n, VkExtensionProperties* e) {
+    if (verbose()) std::fprintf(stderr, "ffx-vk-linux: vkEnumerateDeviceExtensionProperties(%s)\n", e ? "list" : "count");
+    if (!int8ModelWanted() || layer || !n) return r_vkEnumerateDeviceExtensionProperties(d, layer, n, e);
+    uint32_t all = 0;
+    VkResult r = r_vkEnumerateDeviceExtensionProperties(d, nullptr, &all, nullptr);
+    std::vector<VkExtensionProperties> list(all);
+    if (r >= 0) r = r_vkEnumerateDeviceExtensionProperties(d, nullptr, &all, list.data());
+    if (r < 0) return r;
+    list.resize(all);
+    std::erase_if(list, [](const VkExtensionProperties& x) { return std::strcmp(x.extensionName, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME) == 0; });
+    if (!e) return *n = uint32_t(list.size()), VK_SUCCESS;
+    const uint32_t k = std::min<uint32_t>(*n, uint32_t(list.size()));
+    std::copy(list.begin(), list.begin() + k, e);
+    *n = k;
+    return k < list.size() ? VK_INCOMPLETE : VK_SUCCESS;
+}
+void hideFloat8(VkPhysicalDeviceFeatures2* f) {
+    if (!int8ModelWanted() || !f) return;
+    for (auto* h = static_cast<VkBaseOutStructure*>(f->pNext); h; h = h->pNext) {
+        if (h->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT) continue;
+        auto* x = reinterpret_cast<VkPhysicalDeviceShaderFloat8FeaturesEXT*>(h);
+        x->shaderFloat8 = x->shaderFloat8CooperativeMatrix = VK_FALSE;
+    }
+}
+__attribute__((ms_abi)) void rncFeatures2(VkPhysicalDevice d, VkPhysicalDeviceFeatures2* f) {
+    if (verbose()) logChain("vkGetPhysicalDeviceFeatures2", f);
+    r_vkGetPhysicalDeviceFeatures2(d, f);
+    hideFloat8(f);
+}
+__attribute__((ms_abi)) void rncFeatures2Khr(VkPhysicalDevice d, VkPhysicalDeviceFeatures2* f) {
+    r_vkGetPhysicalDeviceFeatures2KHR(d, f);
+    hideFloat8(f);
+}
+
 // the hand-written wrappers in place of the generated ones (null: the generated one)
 PFN_vkVoidFunction special(const char* name) {
+    // rnc: (rncDeviceExtensions)
+    if (std::strcmp(name, "vkEnumerateDeviceExtensionProperties") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&rncDeviceExtensions);
+    if (std::strcmp(name, "vkGetPhysicalDeviceFeatures2") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&rncFeatures2);
+    if (std::strcmp(name, "vkGetPhysicalDeviceFeatures2KHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&rncFeatures2Khr);
     if (std::strcmp(name, "vkGetPhysicalDeviceProperties2") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msProperties2);
     if (std::strcmp(name, "vkCreateShaderModule") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msCreateShaderModule);
     if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msMemoryProperties);
     if (std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties2") == 0 || std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties2KHR") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&msMemoryProperties2);
     if (std::strcmp(name, "vkAllocateMemory") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msAllocateMemory);
-    if (std::strcmp(name, "vkCreateComputePipelines") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msCreateComputePipelines);
+    if (std::strcmp(name, "vkCreateComputePipelines") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&rncCreateComputePipelines);   // rnc
     if (std::strcmp(name, "vkCmdPipelineBarrier") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msCmdPipelineBarrier);
     if (std::strcmp(name, "vkCreateImage") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&msCreateImage);
     return nullptr;
@@ -422,7 +556,14 @@ void setDriverProvider(int model, void* update) {
 int firstDriverModel() { return firstModel; }
 uint64_t secondProviderId() { return secondId; }
 void setModel(int model) { threadModel = model != 0; }
+// rnc: (vk_thunks.h)
+std::atomic<bool> int8Model{false};
+void setInt8Model(bool on) { int8Model = on; }
+bool int8ModelWanted() { return int8Model; }
 int model() { return threadModel; }
 void setUpscaler(int major, VkPhysicalDevice device) { upscalerMajor = major; upscalerDevice = device; }
+// rnc: (vk_thunks.h)
+void clearCallFailure() { callFailure.clear(); }
+const std::string& callFailed() { return callFailure; }
 
 } // namespace ffxvk

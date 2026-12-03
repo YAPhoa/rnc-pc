@@ -5,18 +5,33 @@ RNC_BUILD_AMD_FSR, only when libdrm + libdrm_amdgpu are found) and loaded by
 gpu/shadps4/video_core/renderer_vulkan/rnc_upscaler.cpp.
 
 From github.com/DuIslingr/ffx-vk-linux, commit e1d5a415ed78dd5db7c6d00258d06acccb424307
-(2026-11-17), unchanged:
+(2026-11-17), unchanged but for the local changes below:
   src/ (all), include/ffx_vk_linux.h, tools/gen_vk_thunks.py, third_party/ffx/ (AMD's MIT ffx-api
   headers of FSR SDK 2.4.0, with its README), LICENSE, README.md, docs/FSR4.md,
   docs/driver-provider.md
-Local changes:
+Local changes (marked rnc):
 - CMakeLists.txt: upstream's, trimmed to the library (tools/ffxquery, ffxasync, peinfo and tests/
   are not vendored).
+- A shader or compute pipeline that cannot be made during a call into AMD's DLLs (normalization or
+  the driver) no longer reaches the driver: the DLL gets a placeholder (vk_thunks.cpp,
+  placeholderModule; FSR 4 only asserts when its model fails and goes on with what it lacks), the
+  commands it records after that are left out (tools/gen_vk_thunks.py: recordingStopped), and
+  ffxCreateContext / ffxDispatch fail with FFX_API_RETURN_ERROR_RUNTIME_ERROR, ffxvkError saying
+  why; the context's later dispatches fail at once (ffxvk.cpp).
+- spirv_images.cpp: a module SPIRV-Tools cannot parse (an enumerant newer than its grammar) goes to
+  the driver unchanged (ImageRewriteStatus::Unparsed) instead of failing.
+- ffxvkFsr4Int8 (ffx_vk_linux.h): FSR 4's INT8 network for a program whose device lacks FP8
+  cooperative matrices: VK_EXT_shader_float8 hidden from the DLLs and, on GFX12, RDNA 3's family
+  reported (adapter.cpp).
+FSR 4's shaders for RX 9000 GPUs declare Float8CooperativeMatrixEXT (capability 4213), which
+SPIRV-Tools knows from v2025.3 (Vulkan SDK 1.4.321): an older one (Ubuntu 24.04's) fails them
+(gpu/CMakeLists.txt warns; packaging/linux/ci-deps.sh builds a newer one).
 
 AMD's DLLs (amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll from the SDK's
 Kits/FidelityFX/signedbin, listed as MIT in the SDK licence) are NOT here: tools/fetch_amd_fsr.py
 fetches them (pinned, SHA-256 checked) into out/amd_fsr/ at package time.
 
-Which GPUs get FSR 4 is the DLL's decision (README "FSR 4 from the SDK's DLL"): AMD RX 7000
-(family 0x91), RX 6000 (0x8F) and 890M-class (0x96). Other AMD GPUs get the DLL's FSR 3.1.6, and
-the runner then uses its own FSR 3.1. On a non-AMD GPU the runner does not load it.
+Which GPUs get FSR 4 is the DLL's decision (README "FSR 4 from the SDK's DLL"): AMD RX 9000
+(family 0x98, the FP8 network), RX 7000 (0x91), RX 6000 (0x8F) and 890M-class (0x96). Other AMD
+GPUs get the DLL's FSR 3.1.6, and the runner then does not list amdfsr4 (rnc_upscaler.cpp,
+RncUpscaler::CheckAvailable). On a non-AMD GPU the runner does not load it.

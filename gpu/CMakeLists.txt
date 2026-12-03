@@ -185,6 +185,27 @@ if (RNC_BUILD_AMD_FSR)
     if (RNC_AMDGPU_FOUND AND OpenSSL_FOUND AND Python3_FOUND AND RNC_SPIRV_TOOLS AND RNC_VK_XML)
         add_subdirectory(../third_party/ffx-vk-linux ffx-vk-linux EXCLUDE_FROM_ALL)
         set_target_properties(ffx_vk_linux PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/amd_fsr)
+        # FSR 4's shaders for RX 9000 GPUs declare Float8CooperativeMatrixEXT (SPV_EXT_float8, capability 4213).
+        # ffx-vk-linux parses every shader with SPIRV-Tools (spirv_images.cpp): one too old to know the
+        # capability (Ubuntu 24.04's) rejects them, and AMD FSR 4.1 falls back there. packaging/linux/ci-deps.sh
+        # builds a newer one for the release.
+        include(CheckCXXSourceRuns)
+        set(CMAKE_REQUIRED_LIBRARIES ${RNC_SPIRV_TOOLS})
+        check_cxx_source_runs([=[
+            #include <spirv-tools/libspirv.h>
+            int main() {
+                const uint32_t code[] = {0x07230203u, 0x00010600u, 0u, 1u, 0u, (2u << 16) | 17u, 4213u};
+                spv_context context = spvContextCreate(SPV_ENV_UNIVERSAL_1_6);
+                const spv_result_t r = spvBinaryParse(context, nullptr, code, 7, nullptr, nullptr, nullptr);
+                spvContextDestroy(context);
+                return r == SPV_SUCCESS ? 0 : 1;
+            }]=] RNC_SPIRV_TOOLS_FLOAT8)
+        unset(CMAKE_REQUIRED_LIBRARIES)
+        if (NOT RNC_SPIRV_TOOLS_FLOAT8)
+            message(WARNING "ffx-vk-linux: ${RNC_SPIRV_TOOLS} predates SPV_EXT_float8: AMD FSR 4.1 cannot run on "
+                            "RX 9000 GPUs with this build (it falls back to the FSR 4 add-on). Use SPIRV-Tools "
+                            "v2025.3 / Vulkan SDK 1.4.321 or newer (packaging/linux/ci-deps.sh).")
+        endif()
     else()
         message(STATUS "ffx-vk-linux (upscaler=amdfsr4) not built: needs libdrm + libdrm_amdgpu, OpenSSL, "
                        "SPIRV-Tools, Python 3 and vk.xml")

@@ -61,6 +61,9 @@ using BackendCheck = std::function<bool(int backend)>;
 
 /// Set once the GPU is known (vk_presenter.cpp); before it, only off, auto and FSR 3.1 are listed.
 void SetBackendCheck(BackendCheck check);
+/// An upscaler stopped running here (it failed while running): UPSCALER's choices are made again
+/// the next time the page shows the row (its index for a choice is the one that Show gave).
+void UpscalersChanged();
 
 /// Row `row` as the page shows it. A row's choices are fixed the first time it is shown, for the
 /// whole run, so the page's indices keep their meaning (UPSCALER QUALITY's labels follow the

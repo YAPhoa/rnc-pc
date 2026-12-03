@@ -73,7 +73,9 @@ fetches them and fails a release that lacks one):
   files come from `python3 tools/fetch_fsr4_models.py` (pinned, SHA-256 checked).
 - `upscaler=amdfsr4`: ffx-vk-linux (`third_party/ffx-vk-linux`) builds into `out/gpu/amd_fsr/` when
   libdrm with libdrm_amdgpu, OpenSSL, SPIRV-Tools, SPIRV-Headers and `vk.xml` are found (Fedora:
-  `libdrm-devel spirv-headers-devel`).
+  `libdrm-devel spirv-headers-devel`). SPIRV-Tools must be v2025.3 (Vulkan SDK 1.4.321) or newer
+  for RX 9000 GPUs (FSR 4's FP8 shaders); CMake warns about an older one, and on Ubuntu 24.04
+  `packaging/linux/ci-deps.sh` builds a newer one.
   AMD's FSR SDK 2.4.0 DLLs come from `python3 tools/fetch_amd_fsr.py` (pinned, SHA-256 checked),
   and `tools/package.py` puts them in the release's `amd_fsr/` (the FSR 4 add-on, `out/fsr4/`, goes
   in its `fsr4/`).
