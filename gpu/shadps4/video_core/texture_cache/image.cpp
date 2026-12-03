@@ -203,7 +203,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
         }
         if (image_format_properties.result == vk::Result::eSuccess) {
             if (flags != format_info.flags) {
-                LOG_INFO(Render_Vulkan,
+                LOG_WARNING(Render_Vulkan,
                          "image format {} type {}: driver refuses flags {}, created without them",
                          vk::to_string(supported_format), vk::to_string(format_info.type),
                          vk::to_string(flags & ~format_info.flags));
