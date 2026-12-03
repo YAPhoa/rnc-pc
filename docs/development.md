@@ -225,6 +225,15 @@ When an import shows up as a bare NID, add candidate names to `tools/ps4_names.t
 `python tools/name_imports.py out/game/<APP_VER> --write`. It hashes every candidate (and every name the
 runtime already implements) and appends the matches to `src/import_names.inc`.
 
+To test a level without playing up to it, edit a copy of the save with `tools/rnc_save.py`: `dump
+SAVE` prints a save, `checkpoints LEVEL` lists a level's checkpoints (read from the dump's level
+files, so it needs `RNC_GAME_DIR` or `--game`) and `write SAVE OUT` moves it to a level and
+checkpoint (`--level Rilgar --checkpoint RIL_1_04`), with options for bolts, raritanium, the
+galactic map, every weapon and gadget (`python tools/rnc_save.py write -h`). The campaign save is
+`savedata/1/CUSA01047/rcps4/rcps4.save` in the save folder; 1.00 and 1.09 write the same format
+and keep no checksum, so the game loads an edited save as it is. Replace it only while the game is
+closed.
+
 ## Release folder and setup
 
 `rnc-pc-setup.exe` (`setup/`) runs `prepare/run.py prepare` into `game/` beside it, rewrites the
@@ -407,6 +416,6 @@ the pad) and `RNC_PAD_REPLAY` (see `src/runtime_pad.c`).
 | `packaging/windows/` | Manifest, resources and icon of the game exe; `diagnose/`, the debug package's glitch kit |
 | `assets/prompts/` | Xbox and keyboard button prompt glyphs (`key_N.bc7` and preview PNGs, from `tools/encode_prompts.py`) |
 | `assets/pipelines/` | Pipeline lists for the shader prebuild (`tools/rnc_pipeline_list.py`); other editions use CUSA01047's |
-| `tools/` | `package.py` (the release), `name_imports.py` (names NIDs), `got_import.py` (names a GOT slot), `dis.py` / `xref.py` (disassembly and cross-references of the game image), `gdb/` and Frida tracing helpers |
+| `tools/` | `package.py` (the release), `name_imports.py` (names NIDs), `got_import.py` (names a GOT slot), `dis.py` / `xref.py` (disassembly and cross-references of the game image), `rnc_save.py` (save editor), `gdb/` and Frida tracing helpers |
 | `tests/` | Python tests (`cd tests; python -m unittest`) and C/C++ test targets (`gpu/CMakeLists.txt`) |
 | `docs/` | This guide and [building.md](building.md) |
