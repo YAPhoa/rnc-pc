@@ -166,7 +166,10 @@ int main() {
     assert(Choose(FrameRate, Index(v, "120 FPS")) == 1 && s.frame_rate == 60 && PendingRestart() == 1);
     assert(Show(FrameRate, French).choices[Show(FrameRate, French).selected] == "120 FPS");
     assert(Read(path).find("frame_rate=120\n") != std::string::npos);
+    // The leave alert names it (in the page's language, English here); a live row (VSYNC, changed above) is not named.
+    assert(AlertText().rfind("FRAME RATE. ", 0) == 0 && AlertText().find("VSYNC") == std::string::npos);
     assert(Choose(FrameRate, Index(v, "60 FPS")) == 1 && PendingRestart() == 0);
+    assert(AlertText().find("FRAME RATE") == std::string::npos); // back to the running value
     // Choosing an upscaler this PC runs: live (the renderer switches at the next frame); the file's
     // unavailable one stays listed for this run.
     assert(Choose(Upscaler, 2) == 1 && Read(path).find("upscaler=fsr3\n") != std::string::npos);

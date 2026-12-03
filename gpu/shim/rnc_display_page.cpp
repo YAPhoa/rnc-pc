@@ -691,9 +691,15 @@ void SetLanguage(int id) {
     page_language = id;
 }
 
+bool RowPending(int row);
+
 std::string AlertText() {
     std::scoped_lock lock{mutex};
-    return T().alert;
+    // The rows waiting for the next start by name, before the message.
+    std::string names;
+    for (int row = 0; row < RowCount; ++row)
+        if (T().labels[row] && RowPending(row)) names += (names.empty() ? "" : ", ") + std::string(T().labels[row]);
+    return names.empty() ? T().alert : names + ". " + T().alert;
 }
 
 void Reset() {
@@ -787,18 +793,18 @@ int Choose(int row, int index) {
     return 1;
 }
 
+// Whether a row's saved value waits for the next start (the mutex held).
+bool RowPending(int row) {
+    if (row == UpscaleQuality) return RenderPending();
+    // The upscaler: a choice this run could not switch to stays different from the running one.
+    if (row == Brightness || (Live(row) && row != Upscaler) || LockedBy(row) || !Works(row)) return false;
+    return FileSpelling(row) != Running(row);
+}
+
 int PendingRestart() {
     std::scoped_lock lock{mutex};
     int pending = 0;
-    for (int row = 0; row < RowCount; ++row) {
-        if (row == UpscaleQuality) {
-            pending += RenderPending();
-            continue;
-        }
-        // The upscaler: a choice this run could not switch to stays different from the running one.
-        if (row == Brightness || (Live(row) && row != Upscaler) || LockedBy(row) || !Works(row)) continue;
-        if (FileSpelling(row) != Running(row)) ++pending;
-    }
+    for (int row = 0; row < RowCount; ++row) pending += RowPending(row);
     return pending;
 }
 

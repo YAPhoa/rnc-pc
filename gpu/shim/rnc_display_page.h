@@ -83,7 +83,8 @@ int PendingRestart();
 /// told (RncSettings::SystemLanguage). For the tests; call Reset after it.
 void SetLanguage(int id);
 
-/// The restart alert's message, in the page's language.
+/// The restart alert's message, in the page's language, after the names of the rows waiting for the
+/// next start ("FRAME RATE, UPSCALER QUALITY. Some of the changes ...").
 std::string AlertText();
 
 /// For the tests: whether a graphics option (RNC_GFX_*) runs in this game build, and whether the
