@@ -456,6 +456,14 @@ std::optional<ResolvedTable> ResolveBoundedJumpTable(
     size_t significant = 8, shift = 0;
     bool copied = false;
     auto bounds_branch = function.instructions.end();
+    // rnc: a `cmp other, imm` before the bounds branch, where `other` is not the tracked index.
+    // It bounds the index when the index is a copy of `other` made before the cmp, with neither
+    // written in between (eboot 1.09 0x1793cad, CPU skinning: `mov ecx,r11d; cmp r11d,3; ja`).
+    struct CompareOfSource {
+        ZydisRegister reg;
+        s64 bound;
+    };
+    std::optional<CompareOfSource> source_compare;
     auto cursor = load;
     for (size_t count = 0; count < MaxPatternInstructions; ++count) {
         cursor = previous_contiguous(cursor);
@@ -466,6 +474,33 @@ std::optional<ResolvedTable> ResolveBoundedJumpTable(
         const auto& operands = decoded.operands;
         const auto mnemonic = decoded.instruction.mnemonic;
         const bool register_first = operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER;
+        if (source_compare) {
+            // Past that cmp: the next write of the index must copy `other` to it, and `other`
+            // must keep its value from there to the cmp.
+            if (decoded.instruction.meta.category == ZYDIS_CATEGORY_CALL ||
+                IsControlFlowTerminator(decoded.instruction) ||
+                decoded.instruction.meta.category == ZYDIS_CATEGORY_COND_BR) {
+                return std::nullopt;
+            }
+            if (WritesRegister(decoded, tracked)) {
+                if (!register_first || !IsSameRegister(operands[0].reg.value, tracked) ||
+                    (mnemonic != ZYDIS_MNEMONIC_MOV && mnemonic != ZYDIS_MNEMONIC_MOVZX) ||
+                    width(operands[0].reg.value) < 4 ||
+                    operands[1].type != ZYDIS_OPERAND_TYPE_REGISTER || high_byte(operands[1].reg.value) ||
+                    !IsSameRegister(operands[1].reg.value, source_compare->reg) ||
+                    width(source_compare->reg) < std::min(significant, width(operands[1].reg.value))) {
+                    return std::nullopt;
+                }
+                const bool above = bounds_branch->second.instruction.mnemonic == ZYDIS_MNEMONIC_JNBE;
+                table_size = static_cast<size_t>(source_compare->bound) + (above ? 1 : 0);
+                guarded_path_start = bounds_branch->first + bounds_branch->second.instruction.length;
+                break;
+            }
+            if (WritesRegister(decoded, source_compare->reg)) {
+                return std::nullopt;
+            }
+            continue;
+        }
         if (decoded.instruction.meta.category == ZYDIS_CATEGORY_CALL ||
             IsControlFlowTerminator(decoded.instruction) || (slot && decoded.changes_stack_pointer) ||
             std::ranges::any_of(std::span{operands}.first(decoded.instruction.operand_count),
@@ -496,6 +531,13 @@ std::optional<ResolvedTable> ResolveBoundedJumpTable(
             table_size = static_cast<size_t>(bound) + (above ? 1 : 0);
             guarded_path_start = bounds_branch->first + bounds_branch->second.instruction.length;
             break;
+        }
+        if (!slot && !shift && mnemonic == ZYDIS_MNEMONIC_CMP && register_first &&
+            bounds_branch != function.instructions.end() &&
+            operands[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && immediate(operands[1]) >= 0 &&
+            width(operands[0].reg.value) >= 4 && !high_byte(operands[0].reg.value)) {
+            source_compare = CompareOfSource{operands[0].reg.value, immediate(operands[1])};
+            continue;
         }
         if (bounds_branch != function.instructions.end() && writes_flags(decoded)) {
             return std::nullopt; // between the cmp and its branch

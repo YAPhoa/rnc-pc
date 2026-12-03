@@ -1259,6 +1259,7 @@ int main(int argc, char **argv) {
         fflush(NULL);
         _exit(missing ? 1 : 0); /* no destructors: GPU threads are running */
     }
+    rnc_sse4a_install(image, size); /* rnc: the game's AMD-only instructions, before the red-zone copy */
 #ifdef _WIN32
     /* The executable segments before the loader's own code patches (redzone_protect). */
     unsigned char *code_before = NULL;

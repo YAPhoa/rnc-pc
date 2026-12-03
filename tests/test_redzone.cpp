@@ -81,6 +81,25 @@ static const unsigned char copied_index[] = {
     0xcc, 0xcc, 0xcc,
     0xee, 0xff, 0xff, 0xff, 0xee, 0xff, 0xff, 0xff, // table: case-table (twice)
 };
+// The index copied before the bounds check, which compares the copy's source (CPU skinning, 1.00
+// 0x1836f3a and 1.09 0x1793caa: mov ecx,r11d; cmp r11d,3; ja).
+static const unsigned char source_compared[] = {
+    0x48, 0x89, 0x74, 0x24, 0xc0,             // 0x00: mov %rsi,-0x40(%rsp)
+    0x4c, 0x8d, 0x15, 0x24, 0x00, 0x00, 0x00, // 0x05: lea table(%rip),%r10
+    0x31, 0xc0,                               // 0x0c: xor %eax,%eax
+    0x89, 0xc1,                               // 0x0e: mov %eax,%ecx
+    0x83, 0xf8, 0x01,                         // 0x10: cmp $1,%eax
+    0x77, 0x15,                               // 0x13: ja out
+    0x49, 0x63, 0x0c, 0x8a,                   // 0x15: movslq (%r10,%rcx,4),%rcx
+    0x4c, 0x01, 0xd1,                         // 0x19: add %r10,%rcx
+    0xff, 0xe1,                               // 0x1c: jmp *%rcx
+    0xc7, 0x07, 0x01, 0x00, 0x00, 0x00,       // 0x1e: case: movl $1,(%rdi)
+    0x48, 0x8b, 0x44, 0x24, 0xc0,             // 0x24: mov -0x40(%rsp),%rax
+    0xc3,                                     // 0x29: ret
+    0x31, 0xc0, 0xc3,                         // 0x2a: out: xor %eax,%eax; ret
+    0xcc, 0xcc, 0xcc,
+    0xee, 0xff, 0xff, 0xff, 0xee, 0xff, 0xff, 0xff, // 0x30: table: case-table (twice)
+};
 // The index spilled to a stack slot, moves between the cmp and its branch (FMOD 0x17278f0).
 static const unsigned char spilled_index[] = {
     0x48, 0x89, 0x74, 0x24, 0xc0,             // mov %rsi,-0x40(%rsp)
@@ -241,6 +260,43 @@ static const unsigned char narrow_compare[] = {
     0xc3,                                      // 0x2b: retq
     0xf1, 0xff, 0xff, 0xff, 0xf1, 0xff, 0xff, 0xff, // table
 };
+// Refused: the compared source changes after the index was copied from it.
+static const unsigned char source_changed[] = {
+    0x48, 0x89, 0x74, 0x24, 0xc0,              // 0x00: movq %rsi, -0x40(%rsp)
+    0x4c, 0x8d, 0x15, 0x24, 0x00, 0x00, 0x00,  // 0x05: leaq table(%rip), %r10
+    0x89, 0xd0,                                // 0x0c: movl %edx, %eax
+    0x89, 0xc1,                                // 0x0e: movl %eax, %ecx
+    0xff, 0xc0,                                // 0x10: incl %eax
+    0x83, 0xf8, 0x01,                          // 0x12: cmpl $0x1, %eax
+    0x77, 0x15,                                // 0x15: ja 0x2c
+    0x49, 0x63, 0x0c, 0x8a,                    // 0x17: movslq (%r10,%rcx,4), %rcx
+    0x4c, 0x01, 0xd1,                          // 0x1b: addq %r10, %rcx
+    0xff, 0xe1,                                // 0x1e: jmpq *%rcx
+    0xc7, 0x07, 0x01, 0x00, 0x00, 0x00,        // 0x20: movl $0x1, (%rdi)
+    0x48, 0x8b, 0x44, 0x24, 0xc0,              // 0x26: movq -0x40(%rsp), %rax
+    0xc3,                                      // 0x2b: retq
+    0x31, 0xc0, 0xc3,                          // 0x2c: xorl %eax, %eax; retq
+    0xcc,
+    0xf0, 0xff, 0xff, 0xff, 0xf0, 0xff, 0xff, 0xff, // 0x30: table
+};
+// Refused: a 64-bit copy whose source the compare checks in 32 bits only.
+static const unsigned char source_narrow[] = {
+    0x48, 0x89, 0x74, 0x24, 0xc0,              // 0x00: movq %rsi, -0x40(%rsp)
+    0x4c, 0x8d, 0x15, 0x24, 0x00, 0x00, 0x00,  // 0x05: leaq table(%rip), %r10
+    0x48, 0x89, 0xd0,                          // 0x0c: movq %rdx, %rax
+    0x48, 0x89, 0xc1,                          // 0x0f: movq %rax, %rcx
+    0x83, 0xf8, 0x01,                          // 0x12: cmpl $0x1, %eax
+    0x77, 0x15,                                // 0x15: ja 0x2c
+    0x49, 0x63, 0x0c, 0x8a,                    // 0x17: movslq (%r10,%rcx,4), %rcx
+    0x4c, 0x01, 0xd1,                          // 0x1b: addq %r10, %rcx
+    0xff, 0xe1,                                // 0x1e: jmpq *%rcx
+    0xc7, 0x07, 0x01, 0x00, 0x00, 0x00,        // 0x20: movl $0x1, (%rdi)
+    0x48, 0x8b, 0x44, 0x24, 0xc0,              // 0x26: movq -0x40(%rsp), %rax
+    0xc3,                                      // 0x2b: retq
+    0x31, 0xc0, 0xc3,                          // 0x2c: xorl %eax, %eax; retq
+    0xcc,
+    0xf0, 0xff, 0xff, 0xff, 0xf0, 0xff, 0xff, 0xff, // 0x30: table
+};
 // Refused: a way into the path between the bounds check and the jump.
 static const unsigned char join_in_guard[] = {
     0x48, 0x89, 0x74, 0x24, 0xc0,              // 0x00: movq %rsi, -0x40(%rsp)
@@ -350,13 +406,14 @@ int main() {
     std::printf("control (unpatched): faults=%ld, locals %s\n", faults,
                 control == a + b + c ? "intact" : "overwritten by the exception frame");
 
-    const unsigned long long starts[] = {0x100, 0x200, 0x300, 0x400, 0x480, 0x500, 0x580, 0x600, 0x680};
+    const unsigned long long starts[] = {0x100, 0x200, 0x300, 0x400, 0x480, 0x500, 0x580, 0x600, 0x680, 0x700};
     struct { const unsigned char* code; size_t size; int start; const char* what; } const shapes[] = {
         {copied_index, sizeof(copied_index), 3, "index copied after the check"},
         {spilled_index, sizeof(spilled_index), 4, "index spilled to a stack slot"},
         {masked_index, sizeof(masked_index), 5, "index bounded by a mask"},
         {table_loop, sizeof(table_loop), 6, "local live through the table's loop"},
         {earlier_block, sizeof(earlier_block), 8, "table register set in an earlier block"},
+        {source_compared, sizeof(source_compared), 9, "index copied before the check of its source"},
     };
     const int shape_count = sizeof(shapes) / sizeof(shapes[0]);
     emit(image + starts[0], long_store, sizeof(long_store));
@@ -365,7 +422,7 @@ int main() {
     for (int i = 0; i < shape_count; ++i) std::memcpy(image + starts[shapes[i].start], shapes[i].code, shapes[i].size);
     std::memcpy(image + starts[7], tail_call, sizeof(tail_call));
     image[0x900] = 0xc3; // the tail call's target: ret
-    RncRedZoneSegment segment{0x100, 0x700, starts, 9, nullptr, 0};
+    RncRedZoneSegment segment{0x100, 0x700, starts, 10, nullptr, 0};
     RncRedZoneResult result;
     int status = rnc_redzone_patch(image, 0x800, trampolines, 1 << 20, &segment, 1, &result);
     std::printf("patch: status %d, %llu of %llu accesses moved, %llu not relocatable, %llu trampoline bytes\n",
@@ -414,6 +471,8 @@ int main() {
         {joined_tail_call, sizeof(joined_tail_call), "way in between pointer load and jump"},
         {pointer_table, sizeof(pointer_table), "table of absolute pointers"},
         {late_join, sizeof(late_join), "later table jumps into the guarded path"},
+        {source_changed, sizeof(source_changed), "compared source changed after the copy"},
+        {source_narrow, sizeof(source_narrow), "64-bit copy of a source compared in 32 bits"},
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
         const unsigned long long start = 0x10000 + i * 0x100;

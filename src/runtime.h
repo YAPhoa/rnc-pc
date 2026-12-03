@@ -161,6 +161,9 @@ int rnc_display_page_install(unsigned char *image, uint64_t size);
 /* rnc: widens the game's language choice by the languages this copy runs (rnc_languages,
  * runtime_language.c); 0 when done, -1 (the runner keeps to the shipped five) on other code. */
 int rnc_language_install(unsigned char *image, uint64_t size);
+/* rnc: 1.09's SSE4a INSERTQs (AMD only; an Intel CPU stops at them) become SSE4.1/AVX instructions of
+ * the same length on every CPU (runtime_sse4a.c); before the red-zone pass copies the code. The count. */
+int rnc_sse4a_install(unsigned char *image, uint64_t size);
 /* rnc: the main menu's exit entry (runtime_exit_game.c, scripts/rnc_main_menu.py), through the
  * Display page's ExternalInterface hook: answers the movie's call `method` (`n` its int argument, -1
  * for none) with the String in `out`; 1 for the entry's calls (rncExitText, rncExitGame), 0 for any

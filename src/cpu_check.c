@@ -12,8 +12,9 @@ CpuFeatureWords cpu_feature_words(void) {
     return words;
 }
 
-/* Jaguar's sets beyond the x86-64 baseline that Intel CPUs also have (SSE4A is left out: the
- * game runs on Intel). Each one arrived on Intel with Haswell at the latest. A missing fatal set
+/* Jaguar's sets beyond the x86-64 baseline that Intel CPUs also have (SSE4A, which they lack, is left
+ * out: 1.09's few INSERTQs are rewritten on every CPU, runtime_sse4a.c). Each one arrived on Intel with
+ * Haswell at the latest. A missing fatal set
  * stops the game; the rewritable ones, which Sandy and Ivy Bridge lack, can be emulated. */
 enum { LEAF1, LEAF7, EXT1 };
 typedef struct { const char *name; int word; uint32_t bit; unsigned set; } CpuSet;
