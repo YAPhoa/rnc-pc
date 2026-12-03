@@ -106,6 +106,7 @@ if [[ ${1:-} == --test ]]; then
     run_test controls tests/test_controls.c -lm # rnc: camera sensitivity and mouse look
     run_test levels tests/test_levels.c # rnc: the loading screen waits for a level's shaders
     run_test language tests/test_language.c # rnc: the game's choice takes the languages this copy runs
+    run_test sse4a tests/test_sse4a.c # rnc: 1.09's AMD-only INSERTQs, rewritten
     "$cxx" -std=c++20 -O2 -g -Wall -Wextra -Werror -pthread -Igpu/shim tests/test_settings.cpp gpu/shim/rnc_settings.cpp \
         -o "out/settings-test$exe"
     "out/settings-test$exe"

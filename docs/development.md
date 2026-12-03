@@ -274,6 +274,11 @@ token. To merge a report's records into a shipped pipeline list, unzip it and ru
 Preparing the game needs Python 3.10 or newer, using only its standard library; releases bundle
 python.org's embeddable Python in `prepare/python`. The CPU rewrite also needs `iced-x86`, which the
 bundled Python lacks, but it only runs on CPUs that are missing an instruction set the game uses.
+1.09's eboot also has five SSE4a `INSERTQ`s, which only AMD CPUs have (1.00 has none): four in
+the CPU vertex skinning, one at 0x17f6455. The loader rewrites them on every CPU, before anything
+else reads the code, into SSE4.1/AVX instructions of the same length that give the bits each site
+goes on to use (`src/runtime_sse4a.c`, `tests/test_sse4a.c`), so an Intel CPU runs 1.09 and the
+red-zone pass still decodes those functions.
 The icon of both exes is `packaging/windows/rnc-pc.ico` (`tools/make_app_icon.py` builds
 it from the transparent logo, `assets/logo/rnc-pc-logo.png`). On Linux its 256-pixel frame is
 `rnc-pc.png` beside the game (build.sh and the release write it): the window's icon, and the menu
