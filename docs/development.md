@@ -48,7 +48,8 @@ Code reached only through a `switch` jump table is found by reading the table: a
 `ja`/`jae`, or by `and r32, imm` and shifts right. On top of upstream's adjacent pattern the pass
 skips unrelated instructions between the load and the add (eboot 0xd34790), follows copies of the
 index (`mov`, `movzx`, a spill through a stack slot) and flag-keeping instructions between the
-`cmp` and its branch. The table register is its one reaching definition over the
+`cmp` and its branch, and a copy made before the `cmp` of its source, with neither written in
+between (the CPU skinning's `mov ecx,r11d; cmp r11d,3; ja`: 1.00 0x1836f3a, 1.09 0x1793caa). The table register is its one reaching definition over the
 function's edges, a `lea reg, [rip+d]` (eboot 0x16a9ff0 sets several in earlier blocks); upstream's
 nearest `lea` by address must be that one too. With all edges known each table must come out the
 same again (its register, no way into the path from the bounds check to the jump, as later tables
@@ -61,7 +62,10 @@ case of a loop through the table counted as dead: 0xd34790's `[rsp-0x10]`, whose
 thunks) is a tail call, not a table, unless a known way in lands between the pointer load and
 the jump. A function whose table the pass still cannot read
 would keep those blocks unprotected; the log line counts these functions (`with an unresolved
-jump table`; not yet counted for Ratchet & Clank). Functions the loader's own hooks or the ISA rewrite changed are left alone, and so are calls (a
+jump table`) when the blocks it did decode use the red zone, but not when only the blocks behind
+the table do: the pass never sees those. A linear sweep of every function with an unresolved jump
+found no `[rsp-d]` operand in either build (1.09: 115 functions, 1.00: 231) once the skinning's
+tables were read. Functions the loader's own hooks or the ISA rewrite changed are left alone, and so are calls (a
 return address in a trampoline would have no unwind data). The log line
 `Red zone: N of M memory accesses ... moved` gives the counts; `RNC_REDZONE=2` lists the
 accesses it could not move and the jumps it could not follow, `=3` also every access it moved,
