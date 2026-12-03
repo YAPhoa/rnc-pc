@@ -78,6 +78,21 @@ __asm__(".text\n.globl redzone_code\nredzone_code:\n"
 static void ABI on_exception(int32_t signum,GuestUcontext *u) {
     if (signum==30) { handled_sp=*(uint64_t *)((char *)u+0xf8); handled_on=runtime_thread_current(); }
 }
+/* Waits, at most ten seconds of wall time (a CI runner shared with other jobs can be slow), for at
+ * least `want` deliveries; their count. A delivery counts once the handler has returned
+ * (runtime_thread.c), after it set handled_on, so a test reads handled_on only past this, never
+ * the count right after handled_on. A count of short sleeps is no time bound: how long each takes
+ * depends on the OS and the load. */
+static double seconds_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+static uint64_t wait_delivered(uint64_t want) {
+    const double end = seconds_now() + 10;
+    while (__atomic_load_n(&exceptions_delivered, __ATOMIC_ACQUIRE) < want && seconds_now() < end) usleep(1000);
+    return __atomic_load_n(&exceptions_delivered, __ATOMIC_ACQUIRE);
+}
 /* Host code (this exe, with a system call) between short guest calls; host_inside marks the host
  * part. */
 static volatile int host_inside, host_stop, host_ready, handled_inside_host;
@@ -185,7 +200,7 @@ int main(void) {
     assert(thread_create(&t, NULL, guest_copy(spinner_code, spinner_end), &spin, "spinner") == 0);
     while (!spin.ready) {}
     assert(raise_exception(t, 30) == 0);
-    for (int i = 0; i < 2000 && !handled_on; ++i) usleep(1000);
+    wait_delivered(1);
     spin.stop = 1;
     assert(thread_join(t, NULL) == 0);
     assert(handled_on == t && handled_sp && exceptions_delivered == 1);
@@ -196,7 +211,7 @@ int main(void) {
     pthread_mutex_lock(&block_lock); pthread_mutex_unlock(&block_lock); /* now in pthread_cond_wait */
     usleep(50000);
     assert(raise_exception(t, 30) == 0);
-    for (int i = 0; i < 2000 && !handled_on; ++i) usleep(1000);
+    wait_delivered(2);
     assert(handled_on == t && handled_sp && exceptions_delivered == 2);
     pthread_mutex_lock(&block_lock); block_release = 1; pthread_cond_signal(&block_wake); pthread_mutex_unlock(&block_lock);
     assert(thread_join(t, NULL) == 0);
@@ -209,10 +224,11 @@ int main(void) {
     pthread_mutex_lock(&block_lock); pthread_mutex_unlock(&block_lock);
     usleep(50000);
     assert(raise_exception(t, 30) == 0);
-    for (int i = 0; i < 2000 && !handled_on; ++i) usleep(1000);
+    wait_delivered(3);
     assert(handled_on == t && exceptions_delivered == 3);
     pthread_mutex_lock(&block_lock); block_release = 1; pthread_cond_signal(&block_wake); pthread_mutex_unlock(&block_lock);
-    for (int i = 0; i < 2000 && !__atomic_load_n(&t->finished, __ATOMIC_ACQUIRE); ++i) usleep(1000);
+    for (const double end = seconds_now() + 10; !__atomic_load_n(&t->finished, __ATOMIC_ACQUIRE) && seconds_now() < end;)
+        usleep(1000);
     assert(raise_exception(t, 30) == ERR(3) && attr_destroy(&detached) == 0);
     assert(remove_exception_handler(30) == 0 && install_exception_handler(30, clobbering_exception) == 0);
     /* Raised on the calling thread: handled before the raise returns. */
@@ -226,13 +242,13 @@ int main(void) {
     for (int i = 0; i < 50; ++i) {
         const uint64_t delivered = exceptions_delivered;
         assert(raise_exception(t, 30) == 0);
-        for (int w = 0; w < 2000 && exceptions_delivered == delivered; ++w) usleep(100);
+        wait_delivered(delivered + 1);
         assert(exceptions_delivered == delivered + 1);
     }
     /* Back to back, so raises land while the last delivery is still running (nested). */
     const uint64_t burst = exceptions_delivered;
     for (int i = 0; i < 50; ++i) assert(raise_exception(t, 30) == 0);
-    for (int w = 0; w < 20000 && exceptions_delivered < burst + 50; ++w) usleep(100);
+    wait_delivered(burst + 50);
     assert(exceptions_delivered == burst + 50);
     redzone.stop = 1;
     void *clobbered = (void *)1;
@@ -246,7 +262,7 @@ int main(void) {
     for (int i = 0; i < 200; ++i) {
         const uint64_t delivered = exceptions_delivered;
         assert(raise_exception(t, 30) == 0);
-        for (int w = 0; w < 20000 && exceptions_delivered == delivered; ++w) usleep(100);
+        wait_delivered(delivered + 1);
         assert(exceptions_delivered == delivered + 1);
     }
     host_stop = 1;
