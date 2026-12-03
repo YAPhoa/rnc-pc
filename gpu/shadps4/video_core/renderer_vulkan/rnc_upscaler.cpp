@@ -1217,12 +1217,31 @@ void RncUpscaler::CheckAvailable() {
         }
         if (ok && b == RncUpscale::Dlss) ok = RncDlssSupported(instance->GetInstance(), instance->GetPhysicalDevice());
         if (ok && b == RncUpscale::AmdFsr4) {
-            tried[b] = true;
-            Say("checking {}", RncUpscale::BackendNames[b]);
-            made[b] = CreateAmdFsr4Backend(*instance);
-            const UpscaleContextDesc desc{render, output, Flag("RNC_UPSCALER_HDR") || NativeHdr(), true};
-            ok = made[b] && made[b]->Probe(desc);
-            if (!ok) made[b].reset();
+            // The probe runs AMD's code in this process: a driver it crashes on would end every start
+            // before the menu. A marker names the driver while the probe runs; one left over means the
+            // last probe took the process down, so skip it until the driver changes.
+            namespace fs = std::filesystem;
+            std::error_code ec;
+            const auto cache = Common::FS::GetUserPath(Common::FS::PathType::CacheDir);
+            const auto marker = cache / "amdfsr4-probe";
+            const auto driver = fmt::format("{} {:#x}", vk::to_string(instance->GetDriverID()), instance->GetDriverVersion());
+            std::string crashed;
+            if (std::ifstream in{marker}; in) std::getline(in, crashed);
+            if (!crashed.empty() && crashed == driver) {
+                Say("{}: its check crashed the last start with this driver ({}); skipped (delete {} to try again)",
+                    RncUpscale::BackendNames[b], driver, marker.string());
+                ok = false;
+            } else {
+                fs::create_directories(cache, ec);
+                if (std::ofstream out{marker, std::ios::trunc}; out) out << driver << '\n' << std::flush;
+                tried[b] = true;
+                Say("checking {}", RncUpscale::BackendNames[b]);
+                made[b] = CreateAmdFsr4Backend(*instance);
+                const UpscaleContextDesc desc{render, output, Flag("RNC_UPSCALER_HDR") || NativeHdr(), true};
+                ok = made[b] && made[b]->Probe(desc);
+                if (!ok) made[b].reset();
+                fs::remove(marker, ec);
+            }
         }
         available[b] = ok;
         summary += fmt::format("{}{} {}", summary.empty() ? "" : ", ", RncUpscale::BackendKeys[b], ok ? "yes" : "no");
