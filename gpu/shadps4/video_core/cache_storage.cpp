@@ -21,8 +21,9 @@
 
 namespace {
 
-std::mutex submit_mutex{};
-u32 num_requests{};
+// rnc: one lock for the queue and its wait. The request count was a plain u32 that the I/O thread
+// decremented without a lock: an increment racing it was lost, a request stayed queued with the
+// count at 0 and Flush() waited forever (a cold first start hung about 1 time in 8).
 std::condition_variable_any request_cv{};
 std::queue<std::packaged_task<void()>> req_queue{};
 std::mutex m_request{};
@@ -38,32 +39,18 @@ void ProcessIO(const std::stop_token& stoken) {
     Common::SetCurrentThreadName("shadPS4:PipelineCacheIO");
 
     while (!stoken.stop_requested()) {
+        std::packaged_task<void()> request{};
         {
-            std::unique_lock lk{submit_mutex};
-            Common::CondvarWait(request_cv, lk, stoken, [&] { return num_requests; });
-        }
-
-        if (stoken.stop_requested()) {
-            break;
-        }
-
-        while (num_requests) {
-            std::packaged_task<void()> request{};
-            {
-                std::scoped_lock lock{m_request};
-                if (req_queue.empty()) {
-                    continue;
-                }
-                request = std::move(req_queue.front());
-                req_queue.pop();
+            std::unique_lock lk{m_request};
+            Common::CondvarWait(request_cv, lk, stoken, [] { return !req_queue.empty(); });
+            if (stoken.stop_requested()) {
+                break;
             }
-
-            if (request.valid()) {
-                request();
-                request.get_future().wait();
-            }
-
-            --num_requests;
+            request = std::move(req_queue.front());
+            req_queue.pop();
+        }
+        if (request.valid()) {
+            request();
         }
     }
 }
@@ -176,9 +163,6 @@ bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector
         std::scoped_lock lock{m_request};
         req_queue.emplace(std::move(request));
     }
-
-    std::scoped_lock lk{submit_mutex};
-    ++num_requests;
     request_cv.notify_one();
     return true;
 }
@@ -255,11 +239,7 @@ void DataBase::Flush() {
         std::scoped_lock lock{m_request};
         req_queue.emplace([&done] { done.set_value(); });
     }
-    {
-        std::scoped_lock lk{submit_mutex};
-        ++num_requests;
-        request_cv.notify_one();
-    }
+    request_cv.notify_one();
     future.wait();
 }
 
