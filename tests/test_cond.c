@@ -1,4 +1,5 @@
-/* Condition variables (src/runtime_mutex.c): a wakeup that finds no waiter is kept for the next wait,
+/* Condition variables (src/runtime_mutex.c): a wakeup that finds no waiter before the first wait is
+ * kept for it (and lost after one, as in POSIX),
  * a signal releases only the waiters that were there when it came, a destroy waits for released
  * waiters to leave, and timed waits still time out. */
 #include "../src/runtime_mutex.c"
@@ -52,16 +53,26 @@ int main(void) {
     assert(mutex_unlock(&m) == 0);
     assert(mutex_unlock(&m) == ERR(1));                  /* errorcheck: the wait left it unlocked */
 
-    /* Lock, start a thread that signals unlocked, wait once: never hangs, whoever runs first. */
+    /* Once waited on, a wakeup with no waiter is lost: kept, a stale one returned a later wait early. */
+    assert(cond_signal(&c) == 0 && !c->kept);
+    assert(mutex_lock(&m) == 0);
+    assert(cond_timedwait(&c, &m, 20000) == TIMEDOUT);
+    assert(mutex_unlock(&m) == 0);
+    assert(cond_destroy(&c) == 0 && !c);
+
+    /* A new condition variable, lock, start a thread that signals unlocked, wait once: never hangs,
+     * whoever runs first. */
     for (uintptr_t i = 0; i < 3000; ++i) {
         pthread_t t;
+        assert(cond_init(&c, NULL, NULL) == 0);
         assert(mutex_lock(&m) == 0);
         assert(pthread_create(&t, NULL, signaller, (void *)i) == 0);
         assert(cond_wait(&c, &m) == 0);
         assert(mutex_unlock(&m) == 0);
         pthread_join(t, NULL);
+        assert(!c->kept && cond_destroy(&c) == 0);
     }
-    assert(!c->kept);
+    assert(cond_init(&c, NULL, NULL) == 0);
 
     /* A signal releases the waiter that was there; a waiter after it cannot take that release. */
     pthread_t a;
