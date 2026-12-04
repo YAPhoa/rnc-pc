@@ -90,6 +90,7 @@ if [[ ${1:-} == --test ]]; then
     run_test savedata tests/test_savedata.c "${compat[@]}"
     run_test content tests/test_content.c "${compat[@]}"
     run_test eventflag tests/test_eventflag.c
+    run_test cond tests/test_cond.c
     run_test threadcalls tests/test_threadcalls.c "${compat[@]}"
     run_test posixsem tests/test_posixsem.c
     run_test net tests/test_net.c "${compat[@]}" "${net[@]}"
