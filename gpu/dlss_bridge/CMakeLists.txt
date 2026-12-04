@@ -32,6 +32,14 @@ if (WIN32)
     # MSYS2 CLANG64 links the static NGX library built for the MSVC ABI (nvsdk_ngx_s.lib).
     target_link_libraries(rnc_dlss PRIVATE "${DLSS_SDK_ROOT}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib")
     target_compile_definitions(rnc_dlss PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if (MINGW)
+        # Its objects name MSVC's static runtime as default libraries, which MinGW lacks; the few
+        # MSVC symbols they use come from rnc_msvc_crt.cpp. The bridge links its C++ runtime
+        # statically, so rnc_dlss.dll needs nothing beside it but NVIDIA's runtime.
+        target_sources(rnc_dlss PRIVATE rnc_msvc_crt.cpp)
+        target_link_options(rnc_dlss PRIVATE -static -Wl,-Xlink=-nodefaultlib:libcmt
+                            -Wl,-Xlink=-nodefaultlib:oldnames -Wl,-Xlink=-nodefaultlib:libcpmt)
+    endif()
 else()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/exports.map" "{ global: RncDlssGetApi; local: *; };")
     target_link_libraries(rnc_dlss PRIVATE "${DLSS_SDK_ROOT}/lib/Linux_x86_64/libnvsdk_ngx.a" ${CMAKE_DL_LIBS})

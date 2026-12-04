@@ -79,6 +79,16 @@ if [[ -n ${DLSS_SDK_ROOT:-} ]]; then
     fi
 fi
 echo "Built ${targets[*]/%/$exe} in $PWD/out"
+# The upscalers' downloads (no network here; docs/building.md "Upscalers"): on Windows, without
+# FSR 3.1's DLL no upscaler runs from out/ (it is every upscaler's fallback); FSR 4 needs its models.
+fetch=()
+if [[ -n $exe && ! -f out/amd_fidelityfx_vk.dll ]]; then fetch+=(tools/fetch_fsr3_dll.py); fi
+if [[ ! -f out/fsr4/fsr4_model_v07_i8_quality_initializers.bin ]]; then fetch+=(tools/fetch_fsr4_models.py); fi
+if (( ${#fetch[@]} )); then
+    echo 'Upscaler files missing from out/ (docs/building.md, Upscalers). Fetch them once:' >&2
+    py=python3; [[ -n $exe ]] && py=python
+    for script in "${fetch[@]}"; do echo "    $py $script" >&2; done
+fi
 if [[ ${1:-} == --test ]]; then
     # run_test <name> <source> [extra flags...]: builds out/<name>-test and runs it.
     run_test() {
