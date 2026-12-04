@@ -184,12 +184,15 @@ static ABI int32_t mutex_timedlock(GuestMutex **mutex, uint32_t usec) {
  * (CLOCK_REALTIME, like FreeBSD's default); the guest mutex is released and taken again around the
  * wait, as pthread_cond_wait does.
  *
- * A wakeup that finds no waiter is kept for the next wait, which then returns at once: to code that
- * waits for a condition that is a spurious wakeup, which POSIX allows. Code that signals without
- * holding the mutex loses its wakeup otherwise when it runs before the waiter is blocked: NP
- * Toolkit's start (1.00 0x20e8545) locks, creates its 'Toolkit::NP' worker and waits once, with no
- * condition; the worker signals without the mutex as soon as it runs. On the PS4 it runs only after
- * the wait; here it sometimes ran first, and the game hung at the start with the splash screen up.
+ * A wakeup that finds no waiter before the condition variable's first wait is kept for that wait,
+ * which then returns at once (to code that waits for a condition, a spurious wakeup, which POSIX
+ * allows). Code that signals without holding the mutex loses its wakeup otherwise when it runs
+ * before the waiter is blocked: NP Toolkit's start (1.00 0x20e8545) locks, creates its
+ * 'Toolkit::NP' worker and waits once on a new condition variable, with no condition; the worker
+ * signals without the mutex as soon as it runs. On the PS4 it runs only after the wait; here it
+ * sometimes ran first, and the game hung at the start with the splash screen up.
+ * Once it has been waited on, a wakeup with no waiter is lost, as POSIX has it: kept there, a stale
+ * one made a later wait return early, and the game never loaded the save's level (black screen).
  * A waiter counts itself under the gate before it lets the guest mutex go, so a wakeup either sees
  * it or comes before it.
  *
@@ -203,6 +206,7 @@ typedef struct {
     unsigned released; /* of them, released by a signal or broadcast and not yet gone */
     unsigned gen;      /* wakeup generation: a waiter can take a release of a later one only */
     int kept, deleted;
+    int waited; /* a wait has begun: no more wakeups kept */
 } GuestCond;
 static size_t conds, waits, wakeups;
 static ABI int32_t cond_init(GuestCond **out, void **attr, const char *name) {
@@ -251,6 +255,7 @@ static ABI int32_t cond_destroy(GuestCond **cond) {
  * Host errno: ETIMEDOUT at `end`, the unlock's error (EPERM: not the owner) before any wait. */
 static int wait_woken(GuestCond *c, GuestMutex *m, const struct timespec *end) {
     pthread_mutex_lock(&c->gate);
+    c->waited = 1;
     if (c->kept) { c->kept = 0; pthread_mutex_unlock(&c->gate); return 0; }
     const int e = pthread_mutex_unlock(&m->native);
     if (e) { pthread_mutex_unlock(&c->gate); return e; }
@@ -271,14 +276,15 @@ static int wait_woken(GuestCond *c, GuestMutex *m, const struct timespec *end) {
     const int relock = pthread_mutex_lock(&m->native);
     return relock ? relock : r;
 }
-/* Releases one blocked waiter (signal) or all of them (broadcast); kept when none waits. */
+/* Releases one blocked waiter (signal) or all of them (broadcast); kept when none waits and none
+ * has waited yet. */
 static int32_t wake(GuestCond **cond, int all) {
     int32_t e = ensure_cond(cond);
     if (e) return e;
     GuestCond *c = *cond;
     TRACE_SYNC(all ? "cond bcast" : "cond signal", c, NULL, 0);
     pthread_mutex_lock(&c->gate);
-    if (!c->waiters) c->kept = 1;
+    if (!c->waiters) c->kept = !c->waited;
     else if (c->waiters > c->released) {
         c->released = all ? c->waiters : c->released + 1;
         ++c->gen;
