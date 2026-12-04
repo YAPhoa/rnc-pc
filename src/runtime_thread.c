@@ -194,6 +194,8 @@ GuestThread *runtime_thread_current(void) {
     attach(t); publish(t);
     return t;
 }
+/* rnc: the calling thread's guest name for diagnostics ("host" for host threads; no record made). */
+const char *runtime_thread_name(void) { return current ? current->name : "host"; }
 /* Host threads that call guest code (HLE decoders invoking guest callbacks) need
  * a TCB/TLS like guest threads; the record lives until process exit. */
 void runtime_thread_attach_host(const char *name) {
@@ -429,7 +431,11 @@ static void *host_start(void *p) {
     attach(t);
     set_host_name(t->name);
     set_host_priority(t->name,t->attr.prio);
-    if (!exit_setjmp(t)) t->result=runtime_enter_guest((void *)t->entry,t->argument,NULL);
+    volatile int returned=0;
+    if (!exit_setjmp(t)) { t->result=runtime_enter_guest((void *)t->entry,t->argument,NULL); returned=1; }
+    /* rnc: which way a thread ended and with what, for threads that end early (verbose). */
+    if (runtime_verbose()) printf("Runtime: guest thread '%s' %s %p\n",t->name,
+                                  returned ? "returned" : "exited with",t->result);
     runtime_thread_keys_cleanup();
     pthread_mutex_lock(&lock); t->finished=1; ++exited;
 #ifdef _WIN32
