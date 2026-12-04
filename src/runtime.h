@@ -195,9 +195,12 @@ unsigned rnc_controls_mouse_turns(void);
 /* rnc: a level's shaders on its loading screen (runtime_levels.c): finds the game's level load and
  * mode switch in the relocated, still writable image, writes the loading screen's hold stub to
  * `code` (a page within rel32 reach, protected executable after the call) with its flag in `data`
- * (stays writable), and follows the game's loads on a thread (gpu/rnc_gpu.h rnc_gpu_level_*).
- * 0 when followed, -1 (shaders build on first use) when not. */
+ * (stays writable). 0 when found, -1 (shaders build on first use) when not. */
 int rnc_levels_install(unsigned char *image, uint64_t size, unsigned char *code, unsigned char *data, size_t page_size);
+/* rnc: starts following the game's loads on a thread (gpu/rnc_gpu.h rnc_gpu_level_*) once
+ * rnc_levels_install found them. Call it after the image has its segments' final protections: the
+ * thread reads the game's data, which the loader makes inaccessible while it protects the image. */
+void rnc_levels_start(void);
 /* The hold stub for the mode switch site `m` (RNC_SITE_MODE_SWITCH), jumped to from its mark 0;
  * the bytes written to `code` (at most `room`), 0 when it does not fit or reach. */
 size_t rnc_levels_hold_stub(unsigned char *image, const RncSiteMatch *m, unsigned char *code, size_t room,
