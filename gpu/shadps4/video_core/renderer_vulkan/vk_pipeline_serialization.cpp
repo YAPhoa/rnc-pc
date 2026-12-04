@@ -1020,6 +1020,7 @@ bool PipelineCache::CheckCacheProfile() {
     Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
     if (profile_data.empty()) {
         Storage::DataBase::Instance().FinishPreload();
+        cache_made_now = true;
 
         profile_data.resize(sizeof(profile));
         std::memcpy(profile_data.data(), &profile, sizeof(profile));
@@ -1042,6 +1043,7 @@ bool PipelineCache::CheckCacheProfile() {
         LOG_WARNING(Render, "Pipeline cache isn't compatible with current system: rebuilding it");
         Storage::DataBase::Instance().Clear();
         Storage::DataBase::Instance().FinishPreload();
+        cache_made_now = true;
         profile_data.resize(sizeof(profile));
         std::memcpy(profile_data.data(), &profile, sizeof(profile));
         Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
@@ -1153,6 +1155,14 @@ void PipelineCache::StartOnDemand() {
         std::vector<u8> marker;
         if (compatible) {
             db.Load(Storage::BlobType::ShaderProfile, "disk_shaders", marker);
+        }
+        if (marker != std::vector<u8>{1} && cache_made_now) {
+            // A store made this session holds only this session's files (the first start's
+            // prebuild), numbered for on-demand reads already: mark it instead of clearing it.
+            // Clearing threw the prebuild away, so the first session compiled every shader
+            // in play and the next start built the prebuild again.
+            db.Save(Storage::BlobType::ShaderProfile, "disk_shaders", std::vector<u8>{1});
+            marker = {1};
         }
         if (marker != std::vector<u8>{1}) {
             // Earlier on-demand sessions numbered permutations by first use and overwrote the
