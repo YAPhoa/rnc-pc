@@ -360,6 +360,9 @@ private:
     /// being translated again (pop-in) and rewritten (antivirus scans every file).
     bool disk_shaders = false;
     bool disk_store_untrusted = false; ///< the bit went off live: marker reset to 0
+    /// rnc: CheckCacheProfile made the store this session (none yet, or one for another GPU or
+    /// build cleared): it holds only what this session wrote (the first start's prebuild).
+    bool cache_made_now = false;
     std::unordered_map<u64, std::vector<u32>> disk_permutations; ///< pgm hash -> saved indices
     std::unordered_set<std::string> disk_pipeline_keys;          ///< "g_0x..."/"c_0x..." saved
     std::unordered_set<VkShaderModule> disk_modules_unused;      ///< loaded, not used yet
