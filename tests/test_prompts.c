@@ -28,7 +28,11 @@ static unsigned char *map_pages(size_t size, int exec) {
     return VirtualAlloc(NULL,size,MEM_RESERVE|MEM_COMMIT,exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
 #else
     void *p=mmap(NULL,size,PROT_READ|PROT_WRITE|(exec ? PROT_EXEC : 0),MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-    return p==MAP_FAILED ? NULL : p;
+    if (p==MAP_FAILED) return NULL;
+    /* No transparent huge pages: with THP "always" the kernel merges adjacent mappings, and touching
+       one could fault a 2 MiB page that also makes the never-touched one resident. */
+    madvise(p,size,MADV_NOHUGEPAGE);
+    return p;
 #endif
 }
 static void unmap_pages(unsigned char *p, size_t size) {
