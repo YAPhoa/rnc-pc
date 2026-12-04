@@ -133,9 +133,10 @@ size_t rnc_levels_hold_stub(unsigned char *image, const RncSiteMatch *m, unsigne
     return (size_t)(p-code);
 }
 
-/* Finds the sites in the relocated eboot (image offset 0, `size` bytes, still writable), writes the
- * hold stub to `code` (a page within rel32 reach, made executable by the caller) with its flag in
- * `data` (stays writable) and starts the watch thread. 0 when level loads are followed. */
+/* Finds the sites in the relocated eboot (image offset 0, `size` bytes, still writable) and writes
+ * the hold stub to `code` (a page within rel32 reach, made executable by the caller) with its flag
+ * in `data` (stays writable); rnc_levels_start starts the watch thread. 0 when level loads are
+ * followed. */
 int rnc_levels_install(unsigned char *image, uint64_t size, unsigned char *code, unsigned char *data, size_t page_size) {
     RncSiteMatch names, name, set, store, sw;
     if (rnc_site(image,size,RNC_SITE_MODE_NAMES,&names,"Levels") || rnc_site(image,size,RNC_SITE_MODE_NAME,&name,"Levels") ||
@@ -165,13 +166,21 @@ int rnc_levels_install(unsigned char *image, uint64_t size, unsigned char *code,
         memset(data,0,8);
         if (rnc_levels_hold_stub(image,&sw,code,page_size,data)) hold=data;
     }
-    pthread_t thread;
-    if (pthread_create(&thread,NULL,level_watch,NULL)) {
-        puts("Levels: no watch thread; shaders build on first use");
-        return -1;
-    }
-    pthread_detach(thread);
     printf("Levels: level loads followed (macro 0x%llx); %s\n",(unsigned long long)(set.ref[0]+0x18),
            hold ? "the loading screen waits up to 5 s for a level's shaders" : "the loading screen is not held");
     return 0;
+}
+
+/* The watch thread reads the mode and level every 10 ms from the start: not before the loader has
+ * given the image its segments' protections, while which the whole image is inaccessible (a read
+ * then faulted at the start now and then). Without the sites (mode_name unset) there is no thread. */
+void rnc_levels_start(void) {
+    if (!mode_name) return;
+    pthread_t thread;
+    if (pthread_create(&thread,NULL,level_watch,NULL)) {
+        if (hold) set_hold(0);
+        puts("Levels: no watch thread; shaders build on first use");
+        return;
+    }
+    pthread_detach(thread);
 }
