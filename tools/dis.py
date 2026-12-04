@@ -82,10 +82,16 @@ def main():
         if vaddr <= a.offset < vaddr + size:
             start = max(vaddr, a.offset - a.before)
             end = min(vaddr + size, a.offset + a.after)
-            with tempfile.NamedTemporaryFile(suffix='.bin') as f:
-                f.write(elf[off + start - vaddr:off + end - vaddr]); f.flush()
-                out = subprocess.run(['objdump', '-D', '-b', 'binary', '-m', 'i386:x86-64', '-M', 'intel',
-                                      f'--adjust-vma={start:#x}', f.name], capture_output=True, text=True).stdout
+            # A closed file in a temporary folder: Windows does not let objdump open a
+            # NamedTemporaryFile this process still holds open (it then printed nothing).
+            with tempfile.TemporaryDirectory() as tmp:
+                code = Path(tmp) / 'code.bin'
+                code.write_bytes(elf[off + start - vaddr:off + end - vaddr])
+                result = subprocess.run(['objdump', '-D', '-b', 'binary', '-m', 'i386:x86-64', '-M', 'intel',
+                                         f'--adjust-vma={start:#x}', str(code)], capture_output=True, text=True)
+            if result.returncode:
+                raise SystemExit(f'objdump failed: {result.stderr.strip()}')
+            out = result.stdout
             for line in out.splitlines():
                 if line.strip().endswith(':') or not line.startswith(' '):
                     continue
