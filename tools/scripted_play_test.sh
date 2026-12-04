@@ -19,6 +19,12 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 : "${RNC_GAME_DIR:?set RNC_GAME_DIR to the decrypted dump}"
 export RNC_GAME_DIR RNC_GPU_LOG=${RNC_GPU_LOG:-"Render.Vulkan:info"}
 WORK=${RNC_TEST_WORK:-$REPO/out/scripted-play}
+# A run stopped inside [unavail] leaves out/amd_fsr.hidden: put it back (a rebuild's partial
+# out/amd_fsr, without AMD's DLLs, makes way for it).
+if [ -d "$REPO/out/amd_fsr.hidden" ]; then
+    rm -rf "$REPO/out/amd_fsr" && mv "$REPO/out/amd_fsr.hidden" "$REPO/out/amd_fsr"
+    echo "out/amd_fsr restored from an interrupted run"
+fi
 TIMEOUT=${TIMEOUT:-75}
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/rnc-pc
 mkdir -p "$WORK"
@@ -93,6 +99,7 @@ t_unavail() {
     local d=$REPO/out/amd_fsr
     [ -d "$d" ] || { echo "  SKIP  no $d"; return; }
     mv "$d" "$d.hidden"; trap 'mv "$d.hidden" "$d" 2>/dev/null' RETURN
+    trap 'mv "$d.hidden" "$d" 2>/dev/null; exit 130' INT TERM
     setup_user "$WORK/unavail.user" amdfsr4; boot unavail "$WORK/unavail.user" "" ""
     played unavail
     check unavail "listed as not running"  "has 'runs on this PC:.*amdfsr4 no'"
