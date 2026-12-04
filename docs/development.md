@@ -283,9 +283,11 @@ the CPU vertex skinning, one at 0x17f6455. The loader rewrites them on every CPU
 else reads the code, into SSE4.1/AVX instructions of the same length that give the bits each site
 goes on to use (`src/runtime_sse4a.c`, `tests/test_sse4a.c`), so an Intel CPU runs 1.09 and the
 red-zone pass still decodes those functions.
-The icon of both exes is `packaging/windows/rnc-pc.ico` (`tools/make_app_icon.py` builds
-it from the logo on its plate, `assets/logo/rnc-pc-logo-plate.svg`, rendered to PNG first:
-`rsvg-convert -w 2068 assets/logo/rnc-pc-logo-plate.svg -o plate.png`). On Linux its 256-pixel frame is
+The icon of both exes is `packaging/windows/rnc-pc.ico`. `tools/make_app_icon.py` builds it
+from the logo without its plate, scaled to the icon's full width and made 1.35 times taller so the
+wide letters fill more of the square:
+`python tools/make_app_icon.py assets/logo/rnc-pc-logo.png --stretch 1.35 --preview sizes.png`
+(the plate's margin and rim would only shrink the letters). On Linux the icon's 256-pixel frame is
 `rnc-pc.png` beside the game (build.sh and the release write it): the window's icon, and the menu
 entry's, which the desktop matches with the window through the app id `rnc-pc`.
 
