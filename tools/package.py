@@ -387,9 +387,12 @@ def main():
         shipped += [str(f.relative_to(out)).replace('\\', '/') for f in sorted(python.rglob('*')) if f.is_file()]
 
     # rnc: the FSR 3.1 upscaler library (third_party/fidelityfx, MIT, built by build.sh on Linux;
-    # on Windows AMD's signed amd_fidelityfx_vk.dll of FidelityFX SDK v1.1.4 when it is in out/),
-    # loaded at run time from beside the exe, with its licences. Optional: without it the upscaler
-    # setting falls back to off.
+    # on Windows AMD's signed amd_fidelityfx_vk.dll of FidelityFX SDK v1.1.4, fetched now by
+    # tools/fetch_fsr3_dll.py: pinned, SHA-256 checked, a no-op when out/ has it), loaded at run time
+    # from beside the exe, with its licences. Every other upscaler falls back to it; without it (no
+    # network) the upscaler setting falls back to off.
+    if not LINUX and subprocess.run([sys.executable, str(PORT / 'tools' / 'fetch_fsr3_dll.py')]).returncode:
+        print('FSR 3.1 left out: tools/fetch_fsr3_dll.py failed')
     upscaler = PORT / 'out' / ('libamd_fidelityfx_vk.so' if LINUX else 'amd_fidelityfx_vk.dll')
     if upscaler.is_file():
         if LINUX and not a.debug:
@@ -405,12 +408,15 @@ def main():
         ship(ffx / 'LICENSE-FSR-Vulkan.txt', 'licenses/FSR-Vulkan-MIT.txt')
 
     # rnc: the FSR 4 add-on (gpu/fsr4_addon, upscaler=fsr4) ships in the release: fsr4/ with the
-    # library, the model files (tools/fetch_fsr4_models.py) and their licences, beside the exe.
-    # Packaged only when out/fsr4 has the library and the models.
+    # library, the model files (tools/fetch_fsr4_models.py, run now: a no-op when out/fsr4 has
+    # them) and their licences, beside the exe. Packaged only when out/fsr4 has the library and the
+    # models.
     for folder in ('fsr4', 'amd_fsr'):
         shutil.rmtree(out / folder, ignore_errors=True)
     addon = PORT / 'out' / 'fsr4'
     addon_lib = addon / ('rnc_fsr4.so' if LINUX else 'rnc_fsr4.dll')
+    if addon_lib.is_file():
+        subprocess.run([sys.executable, str(PORT / 'tools' / 'fetch_fsr4_models.py'), '--out', str(addon)])
     if addon_lib.is_file() and (addon / 'fsr4_model_v07_i8_quality_initializers.bin').is_file():
         models = [line.split(None, 1)[1] for line in (PORT / 'tools' / 'fsr4_models.sha256').read_text().splitlines()
                   if line and not line.startswith('#')]

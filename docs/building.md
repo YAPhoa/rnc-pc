@@ -65,25 +65,6 @@ building Vulkan-Headers, VMA and SDL3, which 24.04 lacks or ships too old. Then:
 CC=clang-18 CXX=clang++-18 bash build.sh --test
 ```
 
-Optional upscaler parts, none of them needed to build or play (a release has them all: CI
-fetches them and fails a release that lacks one):
-- `upscaler=fsr3`: Linux builds the library (`third_party/fidelityfx`); Windows uses AMD's signed
-  `amd_fidelityfx_vk.dll` (FidelityFX SDK v1.1.4) from `python tools/fetch_fsr3_dll.py`.
-- `upscaler=fsr4`: the add-on (`gpu/fsr4_addon`) builds into `out/fsr4/` on both systems; its model
-  files come from `python3 tools/fetch_fsr4_models.py` (pinned, SHA-256 checked).
-- `upscaler=amdfsr4`: ffx-vk-linux (`third_party/ffx-vk-linux`) builds into `out/gpu/amd_fsr/` when
-  libdrm with libdrm_amdgpu, OpenSSL, SPIRV-Tools, SPIRV-Headers and `vk.xml` are found (Fedora:
-  `libdrm-devel spirv-headers-devel`). SPIRV-Tools must be v2025.3 (Vulkan SDK 1.4.321) or newer
-  for RX 9000 GPUs (FSR 4's FP8 shaders); CMake warns about an older one, and on Ubuntu 24.04
-  `packaging/linux/ci-deps.sh` builds a newer one.
-  AMD's FSR SDK 2.4.0 DLLs come from `python3 tools/fetch_amd_fsr.py` (pinned, SHA-256 checked),
-  and `tools/package.py` puts them in the release's `amd_fsr/` (the FSR 4 add-on, `out/fsr4/`, goes
-  in its `fsr4/`).
-- `upscaler=dlss`: `DLSS_SDK_ROOT=<NVIDIA DLSS SDK> bash build.sh` also builds the MIT bridge
-  `gpu/dlss_bridge` and copies it, with the SDK's `libnvidia-ngx-dlss.so.*`, into `out/`. Nothing
-  from the SDK is in the repository or a release; the README's "Adding DLSS" tells players how to
-  build the bridge on its own and add it to a release.
-
 `python3 tools/package.py --zip` writes `out/<release>-linux-x64.tar.gz` (also `-symbols`, and
 `-debug` with `--debug`): the game, the setup, the libraries they need in `lib/` less the host's
 (glibc, libstdc++, Vulkan, X11/Wayland, audio) and `prepare/`. The setup runs the system's python3.
@@ -92,6 +73,40 @@ fetches them and fails a release that lacks one):
 the setup on non-dumps, the start from `paths.ini`); the `linux-smoke` CI job runs it on Ubuntu
 24.04, Debian 13, Fedora 42 and Arch.
 In WSL the game runs on Mesa's software Vulkan (llvmpipe): slow, but enough for a boot check.
+
+### Upscalers
+
+**`build.sh` downloads nothing, so a fresh build has no upscaler that runs**: the start logs
+`runs on this PC: fsr3 no, fsr4 no, ...`, and every `upscaler=` setting falls back to the game's
+own anti-aliasing. `build.sh` names what is missing at the end. Fetch the files once into `out/`
+(pinned, SHA-256 checked, never in the repository; `python3` on Linux):
+
+```bash
+python tools/fetch_fsr3_dll.py      # Windows only: FSR 3.1, the fallback of every other upscaler
+python tools/fetch_fsr4_models.py   # both systems: FSR 4's model files
+```
+
+`tools/package.py` runs both itself, so a release always has FSR 3.1 and FSR 4, and CI fails a
+release that lacks one.
+- `upscaler=fsr3`: Linux builds the library (`third_party/fidelityfx`); Windows uses AMD's signed
+  `amd_fidelityfx_vk.dll` (FidelityFX SDK v1.1.4) from `tools/fetch_fsr3_dll.py`.
+- `upscaler=fsr4`: the add-on (`gpu/fsr4_addon`) builds into `out/fsr4/` on both systems; its model
+  files come from `tools/fetch_fsr4_models.py`.
+- `upscaler=amdfsr4` (AMD GPUs): AMD's FSR SDK 2.4.0 DLLs come from `tools/fetch_amd_fsr.py`, and
+  `tools/package.py` fetches them into the release's `amd_fsr/`. On Linux, ffx-vk-linux
+  (`third_party/ffx-vk-linux`) runs them; it builds into `out/gpu/amd_fsr/` when libdrm with
+  libdrm_amdgpu, OpenSSL, SPIRV-Tools, SPIRV-Headers and `vk.xml` are found (Fedora:
+  `libdrm-devel spirv-headers-devel`). SPIRV-Tools must be v2025.3 (Vulkan SDK 1.4.321) or newer
+  for RX 9000 GPUs (FSR 4's FP8 shaders); CMake warns about an older one, and on Ubuntu 24.04
+  `packaging/linux/ci-deps.sh` builds a newer one.
+- `upscaler=dlss` (NVIDIA RTX): `DLSS_SDK_ROOT=<NVIDIA DLSS SDK> bash build.sh` also builds the MIT
+  bridge `gpu/dlss_bridge` and copies it into `out/` with NVIDIA's runtime from the SDK
+  (`nvngx_dlss.dll`, `libnvidia-ngx-dlss.so.*`). The SDK needs only `include/`, `LICENSE.txt` and
+  `lib/Windows_x86_64/x64/nvsdk_ngx_s.lib` with `lib/Windows_x86_64/rel/nvngx_dlss.dll` (Linux:
+  `lib/Linux_x86_64/libnvsdk_ngx.a` and `rel/libnvidia-ngx-dlss.so.*`) from github.com/NVIDIA/DLSS.
+  On Windows, `gpu/dlss_bridge/rnc_msvc_crt.cpp` supplies the few MSVC runtime symbols NVIDIA's
+  static library needs under MinGW. Nothing from the SDK is in the repository or a release; the
+  README's "Adding DLSS" tells players how to build the bridge on its own and add it to a release.
 
 ## 4. Run from the source tree
 

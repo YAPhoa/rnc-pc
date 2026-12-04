@@ -8,12 +8,14 @@
 #   fsr4        FSR 4 add-on from settings; images the driver refuses flags for are made without them
 #   amdfsr4     AMD FSR 4.1 from settings upscales, no fallback
 #   switch      switching FSR 4 -> AMD FSR 4.1 live in gameplay (debug mode's set: token)
-#   unavail     amdfsr4 named in settings with out/amd_fsr/ gone: listed as not running, falls back
+#   unavail     amdfsr4 named in settings with out/amd_fsr/ gone (or never there, as on Windows
+#               or a GPU other than AMD's): listed as not running, falls back
 #   crashguard  a probe that crashes (an AMD runtime from before SPV_EXT_float8 support, given as
 #               RNC_TEST_OLD_FFX=<libffx_vk_linux.so>) leaves its marker; the next start skips amdfsr4
 # Env: RNC_TEST_SAVE=<save folder> copies its savedata/ and settings.ini (else settings.example.ini
 # and a new game), TIMEOUT=<s> per boot (75), RNC_TEST_WORK=<dir> for runs (out/scripted-play).
 # AMD FSR 4.1 scenarios need an AMD GPU with out/amd_fsr/ complete (AMD's DLLs: tools/fetch_amd_fsr.py).
+# Linux, or Windows from Git Bash or an MSYS2 shell.
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 : "${RNC_GAME_DIR:?set RNC_GAME_DIR to the decrypted dump}"
@@ -26,7 +28,13 @@ if [ -d "$REPO/out/amd_fsr.hidden" ]; then
     echo "out/amd_fsr restored from an interrupted run"
 fi
 TIMEOUT=${TIMEOUT:-75}
-CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/rnc-pc
+# Windows' Python is python.exe (python3 is missing or the Store's stub there).
+PYTHON=python3; python3 -c '' 2>/dev/null || PYTHON=python
+# The shader cache folder run.py uses (shared_cache_dir).
+case $(uname -s) in
+MINGW*|MSYS*) CACHE=${RNC_GPU_USER_DIR:-${LOCALAPPDATA:-$HOME/AppData/Local}/rnc-pc} ;;
+*) CACHE=${RNC_GPU_USER_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/rnc-pc} ;;
+esac
 mkdir -p "$WORK"
 PASS=0; FAIL=0; FAILED=(); LOG=
 
@@ -47,7 +55,7 @@ boot() { # $1 name, $2 user dir, $3 pad tokens once in gameplay ("" = none), $4 
     local pad=$WORK/$1.pad out=$WORK/$1.out
     : > "$pad"; rm -f "$WORK/$1.log"
     ( cd "$REPO" && RNC_PAD_FILE=$pad timeout $((TIMEOUT+60)) \
-        python3 run.py --user "$2" --timeout "$TIMEOUT" $4 > "$out" 2>&1 ) &
+        "$PYTHON" run.py --user "$2" --timeout "$TIMEOUT" $4 > "$out" 2>&1 ) &
     local pid=$!
     tap_cross "$pad" 40
     if [ -n "$3" ]; then echo "$3" > "$pad"; sleep 1; : > "$pad"; fi
@@ -97,9 +105,10 @@ t_switch() {
 t_unavail() {
     echo "[unavail] amdfsr4 in settings, out/amd_fsr/ gone"
     local d=$REPO/out/amd_fsr
-    [ -d "$d" ] || { echo "  SKIP  no $d"; return; }
-    mv "$d" "$d.hidden"; trap 'mv "$d.hidden" "$d" 2>/dev/null' RETURN
-    trap 'mv "$d.hidden" "$d" 2>/dev/null; exit 130' INT TERM
+    if [ -d "$d" ]; then
+        mv "$d" "$d.hidden"; trap 'mv "$d.hidden" "$d" 2>/dev/null' RETURN
+        trap 'mv "$d.hidden" "$d" 2>/dev/null; exit 130' INT TERM
+    else echo "  note  no $d to hide: amdfsr4 is unavailable here already"; fi
     setup_user "$WORK/unavail.user" amdfsr4; boot unavail "$WORK/unavail.user" "" ""
     played unavail
     check unavail "listed as not running"  "has 'runs on this PC:.*amdfsr4 no'"
